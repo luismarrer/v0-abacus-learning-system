@@ -2,14 +2,18 @@
 
 import { useState, useCallback, useEffect } from "react"
 import { Abacus, type SorobanState } from "@/components/abacus"
+import { BinaryAbacus, type BinaryState } from "@/components/binary-abacus"
 import { NumberDisplay } from "@/components/number-display"
+import { BinaryNumberDisplay } from "@/components/binary-number-display"
 import { PracticeMode } from "@/components/practice-mode"
 import { InfoPanel } from "@/components/info-panel"
 import { SorobanThemeProvider } from "@/components/soroban-theme-provider"
 import { ThemeSwitcher } from "@/components/theme-switcher"
 import { Button } from "@/components/ui/button"
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
-import { RotateCcw, BookOpen, Target } from "lucide-react"
+import { Switch } from "@/components/ui/switch"
+import { Label } from "@/components/ui/label"
+import { RotateCcw, BookOpen, Target, Binary } from "lucide-react"
 
 // Initial state: all beads inactive
 const initialColumnStates: SorobanState[] = [
@@ -18,6 +22,9 @@ const initialColumnStates: SorobanState[] = [
   { heaven: false, earth: 0 },
   { heaven: false, earth: 0 },
 ]
+
+// Initial binary state: 8 bits all off
+const initialBinaryState: BinaryState = [false, false, false, false, false, false, false, false]
 
 // Calculate column value from soroban state (heaven = 5, each earth = 1)
 function getColumnValue(state: SorobanState): number {
@@ -49,6 +56,8 @@ function numberToSorobanStates(num: number): SorobanState[] {
 
 function SorobanApp() {
   const [columnStates, setColumnStates] = useState<SorobanState[]>(initialColumnStates)
+  const [binaryBits, setBinaryBits] = useState<BinaryState>(initialBinaryState)
+  const [isBinaryMode, setIsBinaryMode] = useState(false)
   const [mode, setMode] = useState<"explore" | "practice">("explore")
   const [targetNumber, setTargetNumber] = useState<number | null>(null)
   const [isCorrect, setIsCorrect] = useState<boolean | null>(null)
@@ -57,6 +66,12 @@ function SorobanApp() {
 
   // Calculate current number from column states
   const currentNumber = calculateTotal(columnStates)
+
+  // Calculate current number from binary bits
+  const currentBinaryNumber = binaryBits.reduce((acc, bit, index) => {
+    const power = binaryBits.length - 1 - index
+    return acc + (bit ? Math.pow(2, power) : 0)
+  }, 0)
 
   // Calculate column statuses for visual feedback
   const getColumnStatuses = useCallback((): ("neutral" | "correct" | "incorrect")[] => {
@@ -82,21 +97,40 @@ function SorobanApp() {
     setIsCorrect(null) // Reset feedback when user changes beads
   }
 
+  const handleBitToggle = (bitIndex: number) => {
+    const newBits = [...binaryBits]
+    newBits[bitIndex] = !newBits[bitIndex]
+    setBinaryBits(newBits)
+    setIsCorrect(null)
+  }
+
   const handleReset = () => {
-    setColumnStates(initialColumnStates.map(s => ({ ...s })))
+    if (isBinaryMode) {
+      setBinaryBits([...initialBinaryState])
+    } else {
+      setColumnStates(initialColumnStates.map(s => ({ ...s })))
+    }
     setIsCorrect(null)
   }
 
   const generateNewChallenge = () => {
-    // Generate a random number between 1 and 9999
-    const newTarget = Math.floor(Math.random() * 9999) + 1
-    setTargetNumber(newTarget)
+    if (isBinaryMode) {
+      // For binary mode: generate a random number between 1 and 255 (8 bits)
+      const newTarget = Math.floor(Math.random() * 255) + 1
+      setTargetNumber(newTarget)
+      setBinaryBits([...initialBinaryState])
+    } else {
+      // Generate a random number between 1 and 9999
+      const newTarget = Math.floor(Math.random() * 9999) + 1
+      setTargetNumber(newTarget)
+      setColumnStates(initialColumnStates.map(s => ({ ...s })))
+    }
     setIsCorrect(null)
-    handleReset()
   }
 
   const checkAnswer = () => {
-    const correct = currentNumber === targetNumber
+    const currentValue = isBinaryMode ? currentBinaryNumber : currentNumber
+    const correct = currentValue === targetNumber
     setIsCorrect(correct)
     if (correct) {
       setStreak((s) => s + 1)
@@ -105,6 +139,26 @@ function SorobanApp() {
       setStreak(0)
     }
   }
+
+  // Get binary column statuses for visual feedback in practice mode
+  const getBinaryColumnStatuses = useCallback((): ("neutral" | "correct" | "incorrect")[] => {
+    if (mode !== "practice" || targetNumber === null || isCorrect === null) {
+      return Array(8).fill("neutral")
+    }
+
+    // Convert target to binary array
+    const targetBits = Array(8).fill(false).map((_, i) => {
+      const power = 7 - i
+      return ((targetNumber >> power) & 1) === 1
+    })
+
+    return binaryBits.map((bit, index) => {
+      if (bit === targetBits[index]) {
+        return "correct"
+      }
+      return "incorrect"
+    })
+  }, [mode, targetNumber, isCorrect, binaryBits])
 
   // Success animation effect
   useEffect(() => {
@@ -118,16 +172,40 @@ function SorobanApp() {
     <main className="min-h-screen bg-background py-8 px-4">
       <div className="max-w-4xl mx-auto space-y-8">
         {/* Header */}
-        <header className="text-center space-y-2 relative">
+        <header className="text-center space-y-4 relative">
           <div className="absolute right-0 top-0">
             <ThemeSwitcher />
           </div>
           <h1 className="text-3xl md:text-4xl font-bold text-foreground">
-            Soroban Learning System
+            {isBinaryMode ? "Binary Learning System" : "Soroban Learning System"}
           </h1>
           <p className="text-muted-foreground max-w-xl mx-auto">
-            Learn to use the traditional Japanese abacus. Move beads toward the bar to count!
+            {isBinaryMode 
+              ? "Learn binary numbers! Toggle bits on and off to represent numbers in base-2."
+              : "Learn to use the traditional Japanese abacus. Move beads toward the bar to count!"
+            }
           </p>
+          
+          {/* Binary Mode Toggle */}
+          <div className="flex items-center justify-center gap-3 pt-2">
+            <Label htmlFor="binary-mode" className="text-sm font-medium text-muted-foreground">
+              Soroban
+            </Label>
+            <Switch
+              id="binary-mode"
+              checked={isBinaryMode}
+              onCheckedChange={(checked) => {
+                setIsBinaryMode(checked)
+                setTargetNumber(null)
+                setIsCorrect(null)
+                setStreak(0)
+              }}
+            />
+            <Label htmlFor="binary-mode" className="text-sm font-medium flex items-center gap-1.5 text-muted-foreground">
+              <Binary className="w-4 h-4" />
+              Binary
+            </Label>
+          </div>
         </header>
 
         {/* Mode Tabs */}
@@ -147,33 +225,48 @@ function SorobanApp() {
             <div className="grid md:grid-cols-[1fr_auto] gap-6 items-start">
               <div className="space-y-6">
                 {/* Current Number Display */}
-                <NumberDisplay number={currentNumber} showExpanded className="py-4" />
+                {isBinaryMode ? (
+                  <BinaryNumberDisplay bits={binaryBits} className="py-4" />
+                ) : (
+                  <NumberDisplay number={currentNumber} showExpanded className="py-4" />
+                )}
 
                 {/* Abacus */}
-                <Abacus
-                  columnStates={columnStates}
-                  onColumnChange={handleColumnChange}
-                />
+                {isBinaryMode ? (
+                  <BinaryAbacus
+                    bits={binaryBits}
+                    onBitToggle={handleBitToggle}
+                  />
+                ) : (
+                  <Abacus
+                    columnStates={columnStates}
+                    onColumnChange={handleColumnChange}
+                  />
+                )}
 
                 {/* Reset Button */}
                 <div className="flex justify-center">
                   <Button variant="outline" onClick={handleReset} className="gap-2">
                     <RotateCcw className="w-4 h-4" />
-                    Reset Soroban
+                    Reset {isBinaryMode ? "Bits" : "Soroban"}
                   </Button>
                 </div>
               </div>
 
               {/* Info Panel - Desktop */}
-              <div className="hidden md:block">
-                <InfoPanel />
-              </div>
+              {!isBinaryMode && (
+                <div className="hidden md:block">
+                  <InfoPanel />
+                </div>
+              )}
             </div>
 
             {/* Info Panel - Mobile */}
-            <div className="md:hidden mt-6">
-              <InfoPanel />
-            </div>
+            {!isBinaryMode && (
+              <div className="md:hidden mt-6">
+                <InfoPanel />
+              </div>
+            )}
           </TabsContent>
 
           <TabsContent value="practice" className="mt-6">
@@ -184,17 +277,21 @@ function SorobanApp() {
                 isCorrect={isCorrect}
                 onNewChallenge={generateNewChallenge}
                 onCheckAnswer={checkAnswer}
-                currentNumber={currentNumber}
+                currentNumber={isBinaryMode ? currentBinaryNumber : currentNumber}
                 streak={streak}
               />
 
               {/* Current Number Display */}
-              <NumberDisplay
-                number={currentNumber}
-                showExpanded
-                isCorrect={isCorrect}
-                className="py-4"
-              />
+              {isBinaryMode ? (
+                <BinaryNumberDisplay bits={binaryBits} isCorrect={isCorrect} className="py-4" />
+              ) : (
+                <NumberDisplay
+                  number={currentNumber}
+                  showExpanded
+                  isCorrect={isCorrect}
+                  className="py-4"
+                />
+              )}
 
               {/* Success Animation Overlay */}
               {showSuccess && (
@@ -204,17 +301,25 @@ function SorobanApp() {
               )}
 
               {/* Abacus */}
-              <Abacus
-                columnStates={columnStates}
-                onColumnChange={handleColumnChange}
-                columnStatuses={getColumnStatuses()}
-              />
+              {isBinaryMode ? (
+                <BinaryAbacus
+                  bits={binaryBits}
+                  onBitToggle={handleBitToggle}
+                  columnStatuses={getBinaryColumnStatuses()}
+                />
+              ) : (
+                <Abacus
+                  columnStates={columnStates}
+                  onColumnChange={handleColumnChange}
+                  columnStatuses={getColumnStatuses()}
+                />
+              )}
 
               {/* Reset Button */}
               <div className="flex justify-center">
                 <Button variant="outline" onClick={handleReset} className="gap-2">
                   <RotateCcw className="w-4 h-4" />
-                  Reset Soroban
+                  Reset {isBinaryMode ? "Bits" : "Soroban"}
                 </Button>
               </div>
             </div>
