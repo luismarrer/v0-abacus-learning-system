@@ -38,13 +38,105 @@
   --sidebar-border: oklch(0.922 0 0);
   --sidebar-ring: oklch(0.708 0 0);
   
-  /* Custom abacus colors */
-  --bead-active: oklch(0.65 0.18 35);
-  --bead-inactive: oklch(0.85 0.02 85);
-  --bead-correct: oklch(0.65 0.18 145);
-  --bead-incorrect: oklch(0.65 0.2 25);
-  --rod: oklch(0.45 0.08 60);
-  --frame: oklch(0.35 0.06 55);
+  /* Soroban colors - will be overridden by theme classes */
+  --soroban-bg: oklch(0.98 0.01 85);
+  --soroban-frame: oklch(0.35 0.06 55);
+  --soroban-frame-light: oklch(0.45 0.06 55);
+  --soroban-rod: oklch(0.45 0.08 60);
+  --soroban-bar: oklch(0.30 0.05 55);
+  --soroban-bead-1: oklch(0.55 0.12 35);
+  --soroban-bead-2: oklch(0.50 0.10 35);
+  --soroban-bead-3: oklch(0.45 0.08 35);
+  --soroban-bead-highlight: oklch(0.70 0.08 60);
+  --soroban-bead-shadow: oklch(0.30 0.05 35);
+  --soroban-text: oklch(0.95 0.01 85);
+  --soroban-text-muted: oklch(0.80 0.02 85);
+  --soroban-correct: oklch(0.55 0.12 145);
+  --soroban-incorrect: oklch(0.55 0.15 25);
+}
+
+/* Theme: Classic Wood (default) */
+.theme-classic-wood {
+  --background: oklch(0.96 0.02 75);
+  --foreground: oklch(0.25 0.04 55);
+  --card: oklch(0.99 0.01 85);
+  --card-foreground: oklch(0.25 0.04 55);
+  --muted: oklch(0.92 0.02 75);
+  --muted-foreground: oklch(0.45 0.03 55);
+  --border: oklch(0.88 0.03 75);
+  --primary: oklch(0.50 0.10 55);
+  --primary-foreground: oklch(0.98 0.01 85);
+  
+  --soroban-bg: oklch(0.96 0.02 75);
+  --soroban-frame: oklch(0.32 0.06 55);
+  --soroban-frame-light: oklch(0.42 0.06 55);
+  --soroban-rod: oklch(0.40 0.08 55);
+  --soroban-bar: oklch(0.28 0.05 55);
+  --soroban-bead-1: oklch(0.52 0.11 35);
+  --soroban-bead-2: oklch(0.47 0.10 35);
+  --soroban-bead-3: oklch(0.42 0.08 35);
+  --soroban-bead-highlight: oklch(0.65 0.06 55);
+  --soroban-bead-shadow: oklch(0.28 0.05 35);
+  --soroban-text: oklch(0.95 0.01 75);
+  --soroban-text-muted: oklch(0.75 0.02 75);
+  --soroban-correct: oklch(0.52 0.10 145);
+  --soroban-incorrect: oklch(0.52 0.12 25);
+}
+
+/* Theme: Minimal Light */
+.theme-minimal-light {
+  --background: oklch(0.98 0 0);
+  --foreground: oklch(0.25 0 0);
+  --card: oklch(1 0 0);
+  --card-foreground: oklch(0.25 0 0);
+  --muted: oklch(0.95 0 0);
+  --muted-foreground: oklch(0.50 0 0);
+  --border: oklch(0.90 0 0);
+  --primary: oklch(0.45 0.12 250);
+  --primary-foreground: oklch(0.98 0 0);
+  
+  --soroban-bg: oklch(0.96 0 0);
+  --soroban-frame: oklch(0.92 0 0);
+  --soroban-frame-light: oklch(0.95 0 0);
+  --soroban-rod: oklch(0.75 0 0);
+  --soroban-bar: oklch(0.85 0 0);
+  --soroban-bead-1: oklch(0.50 0.10 250);
+  --soroban-bead-2: oklch(0.45 0.10 250);
+  --soroban-bead-3: oklch(0.40 0.10 250);
+  --soroban-bead-highlight: oklch(0.60 0.08 250);
+  --soroban-bead-shadow: oklch(0.35 0.08 250);
+  --soroban-text: oklch(0.25 0 0);
+  --soroban-text-muted: oklch(0.50 0 0);
+  --soroban-correct: oklch(0.55 0.12 160);
+  --soroban-incorrect: oklch(0.55 0.15 25);
+}
+
+/* Theme: Dark Focus */
+.theme-dark-focus {
+  --background: oklch(0.18 0.01 250);
+  --foreground: oklch(0.92 0.01 250);
+  --card: oklch(0.22 0.01 250);
+  --card-foreground: oklch(0.92 0.01 250);
+  --muted: oklch(0.25 0.01 250);
+  --muted-foreground: oklch(0.65 0.02 250);
+  --border: oklch(0.30 0.02 250);
+  --primary: oklch(0.70 0.12 180);
+  --primary-foreground: oklch(0.15 0.01 250);
+  
+  --soroban-bg: oklch(0.20 0.01 250);
+  --soroban-frame: oklch(0.15 0.01 250);
+  --soroban-frame-light: oklch(0.25 0.01 250);
+  --soroban-rod: oklch(0.35 0.02 250);
+  --soroban-bar: oklch(0.12 0.01 250);
+  --soroban-bead-1: oklch(0.65 0.10 180);
+  --soroban-bead-2: oklch(0.58 0.10 180);
+  --soroban-bead-3: oklch(0.52 0.10 180);
+  --soroban-bead-highlight: oklch(0.75 0.08 180);
+  --soroban-bead-shadow: oklch(0.40 0.06 180);
+  --soroban-text: oklch(0.95 0.01 180);
+  --soroban-text-muted: oklch(0.70 0.02 180);
+  --soroban-correct: oklch(0.65 0.12 145);
+  --soroban-incorrect: oklch(0.60 0.15 25);
 }
 
 .dark {
@@ -122,13 +214,21 @@
   --color-sidebar-border: var(--sidebar-border);
   --color-sidebar-ring: var(--sidebar-ring);
   
-  /* Abacus colors */
-  --color-bead-active: var(--bead-active);
-  --color-bead-inactive: var(--bead-inactive);
-  --color-bead-correct: var(--bead-correct);
-  --color-bead-incorrect: var(--bead-incorrect);
-  --color-rod: var(--rod);
-  --color-frame: var(--frame);
+  /* Soroban theme colors */
+  --color-soroban-bg: var(--soroban-bg);
+  --color-soroban-frame: var(--soroban-frame);
+  --color-soroban-frame-light: var(--soroban-frame-light);
+  --color-soroban-rod: var(--soroban-rod);
+  --color-soroban-bar: var(--soroban-bar);
+  --color-soroban-bead-1: var(--soroban-bead-1);
+  --color-soroban-bead-2: var(--soroban-bead-2);
+  --color-soroban-bead-3: var(--soroban-bead-3);
+  --color-soroban-bead-highlight: var(--soroban-bead-highlight);
+  --color-soroban-bead-shadow: var(--soroban-bead-shadow);
+  --color-soroban-text: var(--soroban-text);
+  --color-soroban-text-muted: var(--soroban-text-muted);
+  --color-soroban-correct: var(--soroban-correct);
+  --color-soroban-incorrect: var(--soroban-incorrect);
 }
 
 @layer base {

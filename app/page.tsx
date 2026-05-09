@@ -5,6 +5,8 @@ import { Abacus, type SorobanState } from "@/components/abacus"
 import { NumberDisplay } from "@/components/number-display"
 import { PracticeMode } from "@/components/practice-mode"
 import { InfoPanel } from "@/components/info-panel"
+import { SorobanThemeProvider } from "@/components/soroban-theme-provider"
+import { ThemeSwitcher } from "@/components/theme-switcher"
 import { Button } from "@/components/ui/button"
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { RotateCcw, BookOpen, Target } from "lucide-react"
@@ -45,7 +47,7 @@ function numberToSorobanStates(num: number): SorobanState[] {
   }))
 }
 
-export default function AbacusLearningSystem() {
+function SorobanApp() {
   const [columnStates, setColumnStates] = useState<SorobanState[]>(initialColumnStates)
   const [mode, setMode] = useState<"explore" | "practice">("explore")
   const [targetNumber, setTargetNumber] = useState<number | null>(null)
@@ -116,7 +118,10 @@ export default function AbacusLearningSystem() {
     <main className="min-h-screen bg-background py-8 px-4">
       <div className="max-w-4xl mx-auto space-y-8">
         {/* Header */}
-        <header className="text-center space-y-2">
+        <header className="text-center space-y-2 relative">
+          <div className="absolute right-0 top-0">
+            <ThemeSwitcher />
+          </div>
           <h1 className="text-3xl md:text-4xl font-bold text-foreground">
             Soroban Learning System
           </h1>
@@ -217,5 +222,13 @@ export default function AbacusLearningSystem() {
         </Tabs>
       </div>
     </main>
+  )
+}
+
+export default function AbacusLearningSystem() {
+  return (
+    <SorobanThemeProvider>
+      <SorobanApp />
+    </SorobanThemeProvider>
   )
 }
