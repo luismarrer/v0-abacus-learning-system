@@ -6,75 +6,143 @@ interface BeadProps {
   active: boolean
   onClick: () => void
   status?: "neutral" | "correct" | "incorrect"
+  isHeavenBead?: boolean
 }
 
-function Bead({ active, onClick, status = "neutral" }: BeadProps) {
+function Bead({ active, onClick, status = "neutral", isHeavenBead = false }: BeadProps) {
   return (
     <button
       onClick={onClick}
       className={cn(
-        "w-12 h-12 md:w-14 md:h-14 rounded-full transition-all duration-300 ease-out",
-        "shadow-md hover:scale-105 active:scale-95",
-        "focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-primary",
-        active && status === "neutral" && "bg-bead-active shadow-lg",
-        !active && "bg-bead-inactive opacity-40",
-        active && status === "correct" && "bg-bead-correct shadow-lg",
-        active && status === "incorrect" && "bg-bead-incorrect shadow-lg animate-shake"
+        "relative transition-all duration-200 ease-out",
+        "focus:outline-none focus:ring-2 focus:ring-offset-1 focus:ring-primary/50",
+        "hover:brightness-110 active:scale-95",
+        // Bead shape - wider than tall, oval-like
+        isHeavenBead ? "w-14 h-7 md:w-16 md:h-8" : "w-14 h-6 md:w-16 md:h-7",
+        "rounded-full",
+        // Shadow and depth
+        "shadow-[inset_0_-2px_4px_rgba(0,0,0,0.3),inset_0_2px_4px_rgba(255,255,255,0.2),0_2px_4px_rgba(0,0,0,0.2)]",
+        // Colors based on state
+        status === "neutral" && "bg-gradient-to-b from-amber-600 via-amber-700 to-amber-800",
+        status === "correct" && "bg-gradient-to-b from-emerald-500 via-emerald-600 to-emerald-700",
+        status === "incorrect" && "bg-gradient-to-b from-red-500 via-red-600 to-red-700 animate-shake"
       )}
-      aria-label={active ? "Active bead" : "Inactive bead"}
-    />
+      aria-label={`${isHeavenBead ? "Heaven" : "Earth"} bead - ${active ? "active" : "inactive"}`}
+    >
+      {/* Wood grain effect */}
+      <div className="absolute inset-0 rounded-full opacity-30 bg-[linear-gradient(90deg,transparent_0%,rgba(255,255,255,0.1)_20%,transparent_40%,rgba(255,255,255,0.05)_60%,transparent_100%)]" />
+      {/* Center hole effect */}
+      <div className="absolute inset-x-0 top-1/2 -translate-y-1/2 mx-auto w-3 h-3 rounded-full bg-gradient-to-b from-amber-900 to-amber-950 shadow-inner" />
+    </button>
   )
 }
 
-interface AbacusColumnProps {
+interface SorobanColumnProps {
   label: string
   value: number
-  activeBeads: number
-  onBeadClick: (beadIndex: number) => void
+  heavenActive: boolean
+  earthActive: number // 0-4, how many earth beads are active
+  onHeavenClick: () => void
+  onEarthClick: (beadIndex: number) => void
   status?: "neutral" | "correct" | "incorrect"
 }
 
-function AbacusColumn({ label, value, activeBeads, onBeadClick, status = "neutral" }: AbacusColumnProps) {
-  const beads = Array.from({ length: 9 }, (_, i) => i)
-  
+function SorobanColumn({
+  label,
+  value,
+  heavenActive,
+  earthActive,
+  onHeavenClick,
+  onEarthClick,
+  status = "neutral"
+}: SorobanColumnProps) {
+  const earthBeads = [0, 1, 2, 3] // 4 earth beads
+  const columnValue = (heavenActive ? 5 : 0) + earthActive
+
   return (
-    <div className="flex flex-col items-center gap-2">
-      <span className="text-xs md:text-sm font-semibold text-muted-foreground uppercase tracking-wider">
+    <div className="flex flex-col items-center">
+      {/* Label */}
+      <span className="text-xs md:text-sm font-semibold text-amber-100/80 uppercase tracking-wider mb-2">
         {label}
       </span>
+
       <div className="relative flex flex-col items-center">
-        {/* Rod */}
-        <div className="absolute top-0 bottom-0 w-2 bg-rod rounded-full z-0" />
-        
-        {/* Beads container */}
-        <div className="relative z-10 flex flex-col gap-1 py-2">
-          {beads.map((beadIndex) => (
+        {/* Rod - vertical wooden rod */}
+        <div className="absolute top-0 bottom-0 w-1.5 bg-gradient-to-r from-amber-900 via-amber-800 to-amber-900 rounded-full z-0 shadow-inner" />
+
+        {/* Heaven section (upper deck) */}
+        <div className="relative z-10 flex flex-col items-center h-20 md:h-24 justify-end pb-1">
+          <div
+            className={cn(
+              "transition-all duration-200 ease-out",
+              heavenActive ? "translate-y-0" : "-translate-y-8 md:-translate-y-10"
+            )}
+          >
             <Bead
-              key={beadIndex}
-              active={beadIndex < activeBeads}
-              onClick={() => onBeadClick(beadIndex)}
-              status={beadIndex < activeBeads ? status : "neutral"}
+              active={heavenActive}
+              onClick={onHeavenClick}
+              status={heavenActive ? status : "neutral"}
+              isHeavenBead
             />
-          ))}
+          </div>
+        </div>
+
+        {/* Reckoning bar / Divider */}
+        <div className="relative z-20 w-20 md:w-24 h-3 bg-gradient-to-b from-amber-950 via-amber-900 to-amber-950 shadow-lg flex items-center justify-center">
+          <div className="w-full h-0.5 bg-amber-800/50" />
+        </div>
+
+        {/* Earth section (lower deck) */}
+        <div className="relative z-10 flex flex-col items-center h-32 md:h-40 justify-start pt-1 gap-0.5">
+          {earthBeads.map((beadIndex) => {
+            // Beads move UP toward divider when active
+            // Active beads are counted from the top (closest to divider)
+            const isActive = beadIndex < earthActive
+            return (
+              <div
+                key={beadIndex}
+                className={cn(
+                  "transition-all duration-200 ease-out",
+                  isActive ? "translate-y-0" : "translate-y-4 md:translate-y-5"
+                )}
+              >
+                <Bead
+                  active={isActive}
+                  onClick={() => onEarthClick(beadIndex)}
+                  status={isActive ? status : "neutral"}
+                />
+              </div>
+            )
+          })}
         </div>
       </div>
-      <div className="mt-2 text-2xl md:text-3xl font-bold text-foreground font-mono">
-        {activeBeads}
-      </div>
-      <div className="text-xs text-muted-foreground">
-        = {activeBeads * value}
+
+      {/* Column value display */}
+      <div className="mt-3 flex flex-col items-center">
+        <div className="text-2xl md:text-3xl font-bold text-amber-100 font-mono">
+          {columnValue}
+        </div>
+        <div className="text-xs text-amber-200/60">
+          = {columnValue * value}
+        </div>
       </div>
     </div>
   )
 }
 
+// Soroban state: for each column, we store { heaven: boolean, earth: number (0-4) }
+export interface SorobanState {
+  heaven: boolean
+  earth: number
+}
+
 interface AbacusProps {
-  beadCounts: number[]
-  onBeadCountChange: (columnIndex: number, count: number) => void
+  columnStates: SorobanState[]
+  onColumnChange: (columnIndex: number, state: SorobanState) => void
   columnStatuses?: ("neutral" | "correct" | "incorrect")[]
 }
 
-export function Abacus({ beadCounts, onBeadCountChange, columnStatuses }: AbacusProps) {
+export function Abacus({ columnStates, onColumnChange, columnStatuses }: AbacusProps) {
   const columns = [
     { label: "Thousands", value: 1000 },
     { label: "Hundreds", value: 100 },
@@ -82,33 +150,58 @@ export function Abacus({ beadCounts, onBeadCountChange, columnStatuses }: Abacus
     { label: "Ones", value: 1 },
   ]
 
-  const handleBeadClick = (columnIndex: number, beadIndex: number) => {
-    const currentCount = beadCounts[columnIndex]
-    // If clicking on an active bead, deactivate it and all above it
-    // If clicking on an inactive bead, activate it and all below it
-    if (beadIndex < currentCount) {
-      onBeadCountChange(columnIndex, beadIndex)
+  const handleHeavenClick = (columnIndex: number) => {
+    const current = columnStates[columnIndex]
+    onColumnChange(columnIndex, { ...current, heaven: !current.heaven })
+  }
+
+  const handleEarthClick = (columnIndex: number, beadIndex: number) => {
+    const current = columnStates[columnIndex]
+    // If clicking an active bead, deactivate it and all below
+    // If clicking an inactive bead, activate it and all above
+    if (beadIndex < current.earth) {
+      // Clicking active bead - deactivate down to this position
+      onColumnChange(columnIndex, { ...current, earth: beadIndex })
     } else {
-      onBeadCountChange(columnIndex, beadIndex + 1)
+      // Clicking inactive bead - activate up to and including this bead
+      onColumnChange(columnIndex, { ...current, earth: beadIndex + 1 })
     }
   }
 
   return (
-    <div className="relative bg-card rounded-2xl p-6 md:p-8 shadow-xl border-4 border-frame">
-      {/* Frame top bar */}
-      <div className="absolute top-0 left-0 right-0 h-3 bg-frame rounded-t-xl" />
+    <div className="relative rounded-2xl p-4 md:p-6 shadow-2xl overflow-hidden">
+      {/* Wooden frame background */}
+      <div className="absolute inset-0 bg-gradient-to-b from-amber-950 via-stone-900 to-amber-950" />
       
-      {/* Frame bottom bar */}
-      <div className="absolute bottom-0 left-0 right-0 h-3 bg-frame rounded-b-xl" />
+      {/* Wood grain texture overlay */}
+      <div className="absolute inset-0 opacity-20 bg-[url('data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHdpZHRoPSIxMDAiIGhlaWdodD0iMTAwIj48ZmlsdGVyIGlkPSJub2lzZSI+PGZlVHVyYnVsZW5jZSB0eXBlPSJ0dXJidWxlbmNlIiBiYXNlRnJlcXVlbmN5PSIwLjA1IiBudW1PY3RhdmVzPSIyIiBzdGl0Y2hUaWxlcz0ic3RpdGNoIi8+PC9maWx0ZXI+PHJlY3Qgd2lkdGg9IjEwMCUiIGhlaWdodD0iMTAwJSIgZmlsdGVyPSJ1cmwoI25vaXNlKSIgb3BhY2l0eT0iMC41Ii8+PC9zdmc+')]" />
+
+      {/* Frame border effect */}
+      <div className="absolute inset-0 border-8 border-amber-900/50 rounded-2xl shadow-[inset_0_0_20px_rgba(0,0,0,0.5)]" />
       
-      <div className="flex justify-center gap-6 md:gap-10 py-4">
+      {/* Top frame bar */}
+      <div className="absolute top-0 left-0 right-0 h-4 bg-gradient-to-b from-amber-800 to-amber-900 rounded-t-xl" />
+      
+      {/* Bottom frame bar */}
+      <div className="absolute bottom-0 left-0 right-0 h-4 bg-gradient-to-t from-amber-800 to-amber-900 rounded-b-xl" />
+      
+      {/* Left frame bar */}
+      <div className="absolute top-0 bottom-0 left-0 w-4 bg-gradient-to-r from-amber-800 to-amber-900 rounded-l-xl" />
+      
+      {/* Right frame bar */}
+      <div className="absolute top-0 bottom-0 right-0 w-4 bg-gradient-to-l from-amber-800 to-amber-900 rounded-r-xl" />
+
+      {/* Columns container */}
+      <div className="relative z-10 flex justify-center gap-4 md:gap-8 py-4">
         {columns.map((column, index) => (
-          <AbacusColumn
+          <SorobanColumn
             key={column.label}
             label={column.label}
             value={column.value}
-            activeBeads={beadCounts[index]}
-            onBeadClick={(beadIndex) => handleBeadClick(index, beadIndex)}
+            heavenActive={columnStates[index].heaven}
+            earthActive={columnStates[index].earth}
+            onHeavenClick={() => handleHeavenClick(index)}
+            onEarthClick={(beadIndex) => handleEarthClick(index, beadIndex)}
             status={columnStatuses?.[index] || "neutral"}
           />
         ))}

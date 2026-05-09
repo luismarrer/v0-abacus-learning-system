@@ -7,8 +7,8 @@ const _geist = Geist({ subsets: ["latin"] });
 const _geistMono = Geist_Mono({ subsets: ["latin"] });
 
 export const metadata: Metadata = {
-  title: 'Abacus Learning System',
-  description: 'Learn place value and number representation with an interactive abacus simulator',
+  title: 'Soroban Learning System',
+  description: 'Learn to use the traditional Japanese abacus (soroban) with interactive heaven and earth beads',
   generator: 'v0.app',
   icons: {
     icon: [

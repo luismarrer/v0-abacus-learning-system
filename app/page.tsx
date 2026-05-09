@@ -1,7 +1,7 @@
 "use client"
 
 import { useState, useCallback, useEffect } from "react"
-import { Abacus } from "@/components/abacus"
+import { Abacus, type SorobanState } from "@/components/abacus"
 import { NumberDisplay } from "@/components/number-display"
 import { PracticeMode } from "@/components/practice-mode"
 import { InfoPanel } from "@/components/info-panel"
@@ -9,17 +9,52 @@ import { Button } from "@/components/ui/button"
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { RotateCcw, BookOpen, Target } from "lucide-react"
 
+// Initial state: all beads inactive
+const initialColumnStates: SorobanState[] = [
+  { heaven: false, earth: 0 },
+  { heaven: false, earth: 0 },
+  { heaven: false, earth: 0 },
+  { heaven: false, earth: 0 },
+]
+
+// Calculate column value from soroban state (heaven = 5, each earth = 1)
+function getColumnValue(state: SorobanState): number {
+  return (state.heaven ? 5 : 0) + state.earth
+}
+
+// Calculate total number from all column states
+function calculateTotal(states: SorobanState[]): number {
+  const multipliers = [1000, 100, 10, 1]
+  return states.reduce((total, state, index) => {
+    return total + getColumnValue(state) * multipliers[index]
+  }, 0)
+}
+
+// Convert a number to soroban column states
+function numberToSorobanStates(num: number): SorobanState[] {
+  const digits = [
+    Math.floor(num / 1000) % 10,
+    Math.floor(num / 100) % 10,
+    Math.floor(num / 10) % 10,
+    num % 10,
+  ]
+  
+  return digits.map(digit => ({
+    heaven: digit >= 5,
+    earth: digit >= 5 ? digit - 5 : digit,
+  }))
+}
+
 export default function AbacusLearningSystem() {
-  const [beadCounts, setBeadCounts] = useState([0, 0, 0, 0]) // [thousands, hundreds, tens, ones]
+  const [columnStates, setColumnStates] = useState<SorobanState[]>(initialColumnStates)
   const [mode, setMode] = useState<"explore" | "practice">("explore")
   const [targetNumber, setTargetNumber] = useState<number | null>(null)
   const [isCorrect, setIsCorrect] = useState<boolean | null>(null)
   const [streak, setStreak] = useState(0)
   const [showSuccess, setShowSuccess] = useState(false)
 
-  // Calculate current number from bead counts
-  const currentNumber =
-    beadCounts[0] * 1000 + beadCounts[1] * 100 + beadCounts[2] * 10 + beadCounts[3]
+  // Calculate current number from column states
+  const currentNumber = calculateTotal(columnStates)
 
   // Calculate column statuses for visual feedback
   const getColumnStatuses = useCallback((): ("neutral" | "correct" | "incorrect")[] => {
@@ -27,28 +62,26 @@ export default function AbacusLearningSystem() {
       return ["neutral", "neutral", "neutral", "neutral"]
     }
 
-    const targetThousands = Math.floor(targetNumber / 1000)
-    const targetHundreds = Math.floor((targetNumber % 1000) / 100)
-    const targetTens = Math.floor((targetNumber % 100) / 10)
-    const targetOnes = targetNumber % 10
-
-    const targets = [targetThousands, targetHundreds, targetTens, targetOnes]
+    const targetStates = numberToSorobanStates(targetNumber)
     
-    return beadCounts.map((count, index) => {
-      if (count === targets[index]) return "correct"
+    return columnStates.map((state, index) => {
+      const targetState = targetStates[index]
+      if (state.heaven === targetState.heaven && state.earth === targetState.earth) {
+        return "correct"
+      }
       return "incorrect"
     })
-  }, [mode, targetNumber, isCorrect, beadCounts])
+  }, [mode, targetNumber, isCorrect, columnStates])
 
-  const handleBeadCountChange = (columnIndex: number, count: number) => {
-    const newCounts = [...beadCounts]
-    newCounts[columnIndex] = count
-    setBeadCounts(newCounts)
+  const handleColumnChange = (columnIndex: number, state: SorobanState) => {
+    const newStates = [...columnStates]
+    newStates[columnIndex] = state
+    setColumnStates(newStates)
     setIsCorrect(null) // Reset feedback when user changes beads
   }
 
   const handleReset = () => {
-    setBeadCounts([0, 0, 0, 0])
+    setColumnStates(initialColumnStates.map(s => ({ ...s })))
     setIsCorrect(null)
   }
 
@@ -85,10 +118,10 @@ export default function AbacusLearningSystem() {
         {/* Header */}
         <header className="text-center space-y-2">
           <h1 className="text-3xl md:text-4xl font-bold text-foreground">
-            Abacus Learning System
+            Soroban Learning System
           </h1>
           <p className="text-muted-foreground max-w-xl mx-auto">
-            Learn place value by interacting with a virtual abacus. Click the beads to see how numbers are built!
+            Learn to use the traditional Japanese abacus. Move beads toward the bar to count!
           </p>
         </header>
 
@@ -113,15 +146,15 @@ export default function AbacusLearningSystem() {
 
                 {/* Abacus */}
                 <Abacus
-                  beadCounts={beadCounts}
-                  onBeadCountChange={handleBeadCountChange}
+                  columnStates={columnStates}
+                  onColumnChange={handleColumnChange}
                 />
 
                 {/* Reset Button */}
                 <div className="flex justify-center">
                   <Button variant="outline" onClick={handleReset} className="gap-2">
                     <RotateCcw className="w-4 h-4" />
-                    Reset Abacus
+                    Reset Soroban
                   </Button>
                 </div>
               </div>
@@ -161,14 +194,14 @@ export default function AbacusLearningSystem() {
               {/* Success Animation Overlay */}
               {showSuccess && (
                 <div className="fixed inset-0 pointer-events-none flex items-center justify-center z-50">
-                  <div className="text-6xl animate-bounce">🎉</div>
+                  <div className="text-6xl animate-bounce">&#127881;</div>
                 </div>
               )}
 
               {/* Abacus */}
               <Abacus
-                beadCounts={beadCounts}
-                onBeadCountChange={handleBeadCountChange}
+                columnStates={columnStates}
+                onColumnChange={handleColumnChange}
                 columnStatuses={getColumnStatuses()}
               />
 
@@ -176,7 +209,7 @@ export default function AbacusLearningSystem() {
               <div className="flex justify-center">
                 <Button variant="outline" onClick={handleReset} className="gap-2">
                   <RotateCcw className="w-4 h-4" />
-                  Reset Abacus
+                  Reset Soroban
                 </Button>
               </div>
             </div>
