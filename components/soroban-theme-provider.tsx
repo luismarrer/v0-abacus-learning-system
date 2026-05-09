@@ -38,10 +38,6 @@ export function SorobanThemeProvider({ children }: { children: ReactNode }) {
     localStorage.setItem("soroban-theme", theme)
   }, [theme, mounted])
 
-  if (!mounted) {
-    return <>{children}</>
-  }
-
   return (
     <SorobanThemeContext.Provider value={{ theme, setTheme }}>
       {children}
