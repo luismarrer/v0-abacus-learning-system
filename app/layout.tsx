@@ -1,32 +1,41 @@
-import type { Metadata } from 'next'
-import { Geist, Geist_Mono } from 'next/font/google'
-import { Analytics } from '@vercel/analytics/next'
-import './globals.css'
+import type { Metadata, Viewport } from "next"
+import { Geist, Geist_Mono } from "next/font/google"
+import { Analytics } from "@vercel/analytics/next"
+import { ServiceWorkerRegistration } from "@/components/service-worker-registration"
+import "./globals.css"
 
-const _geist = Geist({ subsets: ["latin"] });
-const _geistMono = Geist_Mono({ subsets: ["latin"] });
+const geist = Geist({ subsets: ["latin"], variable: "--font-geist" })
+const geistMono = Geist_Mono({ subsets: ["latin"], variable: "--font-geist-mono" })
 
 export const metadata: Metadata = {
-  title: 'Soroban Learning System',
-  description: 'Learn to use the traditional Japanese abacus (soroban) with interactive heaven and earth beads',
-  generator: 'v0.app',
-  icons: {
-    icon: [
-      {
-        url: '/icon-light-32x32.png',
-        media: '(prefers-color-scheme: light)',
-      },
-      {
-        url: '/icon-dark-32x32.png',
-        media: '(prefers-color-scheme: dark)',
-      },
-      {
-        url: '/icon.svg',
-        type: 'image/svg+xml',
-      },
-    ],
-    apple: '/apple-icon.png',
+  applicationName: "Soroban Studio",
+  title: "Soroban Studio — Interactive Japanese Abacus",
+  description: "Learn place value and mental arithmetic on a tactile, interactive Japanese soroban.",
+  appleWebApp: {
+    capable: true,
+    statusBarStyle: "black-translucent",
+    title: "Soroban Studio",
   },
+  formatDetection: {
+    telephone: false,
+  },
+  icons: {
+    icon: {
+      url: "/icon.svg",
+      type: "image/svg+xml",
+    },
+    apple: "/apple-icon.png",
+  },
+}
+
+export const viewport: Viewport = {
+  width: "device-width",
+  initialScale: 1,
+  viewportFit: "cover",
+  themeColor: [
+    { media: "(prefers-color-scheme: light)", color: "#e9ede8" },
+    { media: "(prefers-color-scheme: dark)", color: "#11171c" },
+  ],
 }
 
 export default function RootLayout({
@@ -35,10 +44,15 @@ export default function RootLayout({
   children: React.ReactNode
 }>) {
   return (
-    <html lang="en" className="bg-background">
+    <html lang="en" className={`${geist.variable} ${geistMono.variable} bg-background`}>
       <body className="font-sans antialiased">
         {children}
-        {process.env.NODE_ENV === 'production' && <Analytics />}
+        {process.env.NODE_ENV === "production" && (
+          <>
+            <ServiceWorkerRegistration />
+            <Analytics />
+          </>
+        )}
       </body>
     </html>
   )
