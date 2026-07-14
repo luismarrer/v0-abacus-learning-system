@@ -45,6 +45,7 @@ interface SorobanColumnProps {
   onHeavenClick: () => void
   onEarthClick: (beadIndex: number) => void
   status?: "neutral" | "correct" | "incorrect"
+  isFocused?: boolean
 }
 
 function SorobanColumn({
@@ -54,13 +55,17 @@ function SorobanColumn({
   earthActive,
   onHeavenClick,
   onEarthClick,
-  status = "neutral"
+  status = "neutral",
+  isFocused = false
 }: SorobanColumnProps) {
   const earthBeads = [0, 1, 2, 3] // 4 earth beads
   const columnValue = (heavenActive ? 5 : 0) + earthActive
 
   return (
-    <div className="flex flex-col items-center">
+    <div className={cn(
+      "flex flex-col items-center p-2 rounded-2xl border transition-all duration-200",
+      isFocused ? "border-primary/40 bg-primary/5 ring-2 ring-primary/40 shadow-[0_0_12px_rgba(var(--primary),0.15)]" : "border-transparent"
+    )}>
       {/* Label */}
       <span className="text-xs md:text-sm font-semibold text-[var(--soroban-text-muted)] uppercase tracking-wider mb-2">
         {label}
@@ -140,9 +145,15 @@ interface AbacusProps {
   columnStates: SorobanState[]
   onColumnChange: (columnIndex: number, state: SorobanState) => void
   columnStatuses?: ("neutral" | "correct" | "incorrect")[]
+  focusedColumnIndex?: number | null
 }
 
-export function Abacus({ columnStates, onColumnChange, columnStatuses }: AbacusProps) {
+export function Abacus({
+  columnStates,
+  onColumnChange,
+  columnStatuses,
+  focusedColumnIndex = null
+}: AbacusProps) {
   const columns = [
     { label: "Thousands", value: 1000 },
     { label: "Hundreds", value: 100 },
@@ -203,6 +214,7 @@ export function Abacus({ columnStates, onColumnChange, columnStatuses }: AbacusP
             onHeavenClick={() => handleHeavenClick(index)}
             onEarthClick={(beadIndex) => handleEarthClick(index, beadIndex)}
             status={columnStatuses?.[index] || "neutral"}
+            isFocused={focusedColumnIndex === index}
           />
         ))}
       </div>

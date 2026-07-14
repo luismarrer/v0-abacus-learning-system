@@ -46,13 +46,17 @@ interface BinaryColumnProps {
   active: boolean
   onClick: () => void
   status?: "neutral" | "correct" | "incorrect"
+  isFocused?: boolean
 }
 
-function BinaryColumn({ power, active, onClick, status = "neutral" }: BinaryColumnProps) {
+function BinaryColumn({ power, active, onClick, status = "neutral", isFocused = false }: BinaryColumnProps) {
   const value = Math.pow(2, power)
   
   return (
-    <div className="flex flex-col items-center gap-2">
+    <div className={cn(
+      "flex flex-col items-center gap-2 p-2 rounded-2xl border transition-all duration-200",
+      isFocused ? "border-primary/40 bg-primary/5 ring-2 ring-primary/40 shadow-[0_0_12px_rgba(var(--primary),0.15)]" : "border-transparent"
+    )}>
       {/* Power label */}
       <span className="text-xs md:text-sm font-semibold text-[var(--soroban-text-muted)] font-mono">
         2<sup>{power}</sup>
@@ -80,9 +84,10 @@ interface BinaryAbacusProps {
   bits: BinaryState // Array of 8 booleans, index 0 = highest power (2^7)
   onBitToggle: (bitIndex: number) => void
   columnStatuses?: ("neutral" | "correct" | "incorrect")[]
+  focusedBitIndex?: number | null
 }
 
-export function BinaryAbacus({ bits, onBitToggle, columnStatuses }: BinaryAbacusProps) {
+export function BinaryAbacus({ bits, onBitToggle, columnStatuses, focusedBitIndex = null }: BinaryAbacusProps) {
   // bits[0] = 2^7, bits[1] = 2^6, ... bits[7] = 2^0
   const powers = [7, 6, 5, 4, 3, 2, 1, 0]
 
@@ -112,6 +117,7 @@ export function BinaryAbacus({ bits, onBitToggle, columnStatuses }: BinaryAbacus
             active={bits[index]}
             onClick={() => onBitToggle(index)}
             status={columnStatuses?.[index] || "neutral"}
+            isFocused={focusedBitIndex === index}
           />
         ))}
       </div>

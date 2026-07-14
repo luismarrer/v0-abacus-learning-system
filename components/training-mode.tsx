@@ -19,6 +19,7 @@ import {
   Plus,
   Flame
 } from "lucide-react"
+import { useAudioSynth } from "@/hooks/use-audio-synth"
 
 export type ChallengeType = "represent" | "addition"
 
@@ -38,6 +39,13 @@ interface TrainingModeProps {
   maxNumber: number
   onNewChallenge: (target: number, startingNumber?: number) => void
   onReset: () => void
+  onSessionEnd?: (session: {
+    mode: string
+    correctCount: number
+    totalCount: number
+    averageTimeMs: number
+    bestTimeMs: number
+  }) => void
 }
 
 export function TrainingMode({
@@ -46,9 +54,11 @@ export function TrainingMode({
   maxNumber,
   onNewChallenge,
   onReset,
+  onSessionEnd,
 }: TrainingModeProps) {
   const [isActive, setIsActive] = useState(false)
   const [isPaused, setIsPaused] = useState(false)
+  const { playSuccessSound } = useAudioSynth()
   const [targetNumber, setTargetNumber] = useState<number | null>(null)
   const [startingNumber, setStartingNumber] = useState<number | null>(null)
   const [challengeType, setChallengeType] = useState<ChallengeType>("represent")
@@ -130,6 +140,7 @@ export function TrainingMode({
     const completionTime = elapsedTime
 
     setShowFeedback("correct")
+    playSuccessSound()
     setStats(prev => {
       const newTimes = [...prev.times, completionTime]
       const newStreak = prev.currentStreak + 1
@@ -149,7 +160,7 @@ export function TrainingMode({
       setShowFeedback(null)
       generateChallenge()
     }, 800)
-  }, [elapsedTime, generateChallenge])
+  }, [elapsedTime, generateChallenge, playSuccessSound])
 
   const startTraining = () => {
     setIsActive(true)
@@ -162,6 +173,19 @@ export function TrainingMode({
   }
 
   const resetTraining = () => {
+    if (stats.totalChallenges > 0 && onSessionEnd) {
+      onSessionEnd({
+        mode: isBinaryMode 
+          ? "Binary" 
+          : isAdditionMode 
+            ? "Soroban (Addition)" 
+            : "Soroban (Represent)",
+        correctCount: stats.correctAnswers,
+        totalCount: stats.totalChallenges,
+        averageTimeMs: stats.averageTime || 0,
+        bestTimeMs: stats.bestTime || 0,
+      })
+    }
     setIsActive(false)
     setIsPaused(false)
     setTargetNumber(null)
