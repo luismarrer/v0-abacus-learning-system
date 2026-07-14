@@ -1,157 +1,245 @@
 "use client"
 
-import { useRef, useCallback } from "react"
+import { useCallback, useEffect } from "react"
+import { useSensorySettings } from "@/components/sensory-provider"
+
+interface AudioGraph {
+  context: AudioContext
+  output: AudioNode
+}
+
+interface SpatialOutput {
+  node: AudioNode
+  disconnect: () => void
+}
+
+let sharedContext: AudioContext | null = null
+let sharedOutput: AudioNode | null = null
+let sharedNoiseBuffer: AudioBuffer | null = null
+
+function forgetAudioGraph(context: AudioContext) {
+  if (sharedContext !== context) return
+  try {
+    sharedOutput?.disconnect()
+  } catch {
+    // The output may already be disconnected by the browser.
+  }
+  sharedContext = null
+  sharedOutput = null
+  sharedNoiseBuffer = null
+  if (context.state !== "closed") {
+    void context.close().catch(() => undefined)
+  }
+}
+
+function resumeAudioContext(context: AudioContext) {
+  if (context.state === "running") return
+  void context.resume()
+    .then(() => {
+      if (context.state !== "running") forgetAudioGraph(context)
+    })
+    .catch(() => forgetAudioGraph(context))
+}
+
+function createAudioGraph(): AudioGraph | null {
+  if (typeof window === "undefined") return null
+
+  if (!sharedContext || sharedContext.state === "closed" || !sharedOutput) {
+    const AudioContextClass = window.AudioContext || (window as typeof window & {
+      webkitAudioContext?: typeof AudioContext
+    }).webkitAudioContext
+    if (!AudioContextClass) return null
+
+    try {
+      sharedContext = new AudioContextClass()
+      const compressor = sharedContext.createDynamicsCompressor()
+      compressor.threshold.value = -18
+      compressor.knee.value = 16
+      compressor.ratio.value = 5
+      compressor.attack.value = 0.003
+      compressor.release.value = 0.12
+
+      const master = sharedContext.createGain()
+      master.gain.value = 0.72
+      compressor.connect(master)
+      master.connect(sharedContext.destination)
+      sharedOutput = compressor
+      sharedNoiseBuffer = null
+    } catch {
+      sharedContext = null
+      sharedOutput = null
+      return null
+    }
+  }
+
+  resumeAudioContext(sharedContext)
+
+  return { context: sharedContext, output: sharedOutput }
+}
+
+function getNoiseBuffer(context: AudioContext) {
+  if (sharedNoiseBuffer && sharedNoiseBuffer.sampleRate === context.sampleRate) {
+    return sharedNoiseBuffer
+  }
+
+  const bufferSize = Math.floor(context.sampleRate * 0.02)
+  const buffer = context.createBuffer(1, bufferSize, context.sampleRate)
+  const data = buffer.getChannelData(0)
+  for (let index = 0; index < bufferSize; index += 1) {
+    data[index] = (Math.random() * 2) - 1
+  }
+  sharedNoiseBuffer = buffer
+  return buffer
+}
+
+function createSpatialOutput(
+  context: AudioContext,
+  output: AudioNode,
+  pan: number,
+): SpatialOutput {
+  if (typeof context.createStereoPanner !== "function") {
+    return { node: output, disconnect: () => undefined }
+  }
+  const panner = context.createStereoPanner()
+  panner.pan.value = Math.max(-1, Math.min(1, pan))
+  panner.connect(output)
+  return {
+    node: panner,
+    disconnect: () => panner.disconnect(),
+  }
+}
 
 export function useAudioSynth() {
-  const audioCtxRef = useRef<AudioContext | null>(null)
+  const { soundEnabled } = useSensorySettings()
 
-  const getAudioContext = useCallback(() => {
-    if (typeof window === "undefined") return null
-    if (!audioCtxRef.current) {
-      audioCtxRef.current = new (window.AudioContext || (window as any).webkitAudioContext)()
+  const getGraph = useCallback(() => soundEnabled ? createAudioGraph() : null, [soundEnabled])
+
+  useEffect(() => {
+    const resumeWhenVisible = () => {
+      if (document.visibilityState === "visible" && soundEnabled && sharedContext) {
+        resumeAudioContext(sharedContext)
+      }
     }
-    if (audioCtxRef.current.state === "suspended") {
-      audioCtxRef.current.resume()
-    }
-    return audioCtxRef.current
-  }, [])
+    document.addEventListener("visibilitychange", resumeWhenVisible)
+    return () => document.removeEventListener("visibilitychange", resumeWhenVisible)
+  }, [soundEnabled])
 
-  const playBeadClack = useCallback((type: "heaven" | "earth" | "soft" = "earth") => {
-    const ctx = getAudioContext()
-    if (!ctx) return
+  const playBeadClack = useCallback((
+    type: "heaven" | "earth" | "soft" = "earth",
+    pan = 0,
+  ) => {
+    const graph = getGraph()
+    if (!graph) return
 
-    const now = ctx.currentTime
+    const { context, output } = graph
+    const now = context.currentTime
+    const spatialOutput = createSpatialOutput(context, output, pan)
 
-    // 1. Transient/Body Oscillator
-    const osc = ctx.createOscillator()
-    const oscGain = ctx.createGain()
-    osc.connect(oscGain)
-    oscGain.connect(ctx.destination)
+    const oscillator = context.createOscillator()
+    const oscillatorGain = context.createGain()
+    oscillator.connect(oscillatorGain)
+    oscillatorGain.connect(spatialOutput.node)
 
-    // 2. White Noise Transient for Collision Snap
-    const bufferSize = ctx.sampleRate * 0.02 // 20ms buffer
-    const buffer = ctx.createBuffer(1, bufferSize, ctx.sampleRate)
-    const data = buffer.getChannelData(0)
-    for (let i = 0; i < bufferSize; i++) {
-      data[i] = Math.random() * 2 - 1
-    }
-    
-    const noise = ctx.createBufferSource()
-    noise.buffer = buffer
-    
-    const noiseFilter = ctx.createBiquadFilter()
+    const noise = context.createBufferSource()
+    noise.buffer = getNoiseBuffer(context)
+    const noiseFilter = context.createBiquadFilter()
     noiseFilter.type = "bandpass"
-    
-    const noiseGain = ctx.createGain()
+    const noiseGain = context.createGain()
     noise.connect(noiseFilter)
     noiseFilter.connect(noiseGain)
-    noiseGain.connect(ctx.destination)
+    noiseGain.connect(spatialOutput.node)
 
     if (type === "heaven") {
-      // Heaven bead: Higher pitch click
-      osc.frequency.setValueAtTime(1400, now)
-      osc.type = "triangle"
-      oscGain.gain.setValueAtTime(0.12, now)
-      oscGain.gain.exponentialRampToValueAtTime(0.001, now + 0.025)
-
-      noiseFilter.frequency.setValueAtTime(2200, now)
+      oscillator.frequency.setValueAtTime(1_300, now)
+      oscillator.type = "triangle"
+      oscillatorGain.gain.setValueAtTime(0.11, now)
+      oscillatorGain.gain.exponentialRampToValueAtTime(0.001, now + 0.028)
+      noiseFilter.frequency.setValueAtTime(2_100, now)
       noiseFilter.Q.value = 5
-      noiseGain.gain.setValueAtTime(0.14, now)
-      noiseGain.gain.exponentialRampToValueAtTime(0.001, now + 0.015)
+      noiseGain.gain.setValueAtTime(0.12, now)
+      noiseGain.gain.exponentialRampToValueAtTime(0.001, now + 0.016)
     } else if (type === "earth") {
-      // Earth bead: Medium-low pitch click
-      osc.frequency.setValueAtTime(950, now)
-      osc.type = "triangle"
-      oscGain.gain.setValueAtTime(0.15, now)
-      oscGain.gain.exponentialRampToValueAtTime(0.001, now + 0.035)
-
-      noiseFilter.frequency.setValueAtTime(1600, now)
+      oscillator.frequency.setValueAtTime(860, now)
+      oscillator.type = "triangle"
+      oscillatorGain.gain.setValueAtTime(0.13, now)
+      oscillatorGain.gain.exponentialRampToValueAtTime(0.001, now + 0.038)
+      noiseFilter.frequency.setValueAtTime(1_500, now)
       noiseFilter.Q.value = 4
-      noiseGain.gain.setValueAtTime(0.18, now)
-      noiseGain.gain.exponentialRampToValueAtTime(0.001, now + 0.02)
+      noiseGain.gain.setValueAtTime(0.15, now)
+      noiseGain.gain.exponentialRampToValueAtTime(0.001, now + 0.022)
     } else {
-      // Soft click (Binary bits / switch toggle)
-      osc.frequency.setValueAtTime(1100, now)
-      osc.type = "sine"
-      oscGain.gain.setValueAtTime(0.08, now)
-      oscGain.gain.exponentialRampToValueAtTime(0.001, now + 0.02)
-
-      noiseFilter.frequency.setValueAtTime(1800, now)
+      oscillator.frequency.setValueAtTime(1_050, now)
+      oscillator.type = "sine"
+      oscillatorGain.gain.setValueAtTime(0.07, now)
+      oscillatorGain.gain.exponentialRampToValueAtTime(0.001, now + 0.022)
+      noiseFilter.frequency.setValueAtTime(1_750, now)
       noiseFilter.Q.value = 3
-      noiseGain.gain.setValueAtTime(0.06, now)
-      noiseGain.gain.exponentialRampToValueAtTime(0.001, now + 0.01)
+      noiseGain.gain.setValueAtTime(0.05, now)
+      noiseGain.gain.exponentialRampToValueAtTime(0.001, now + 0.012)
     }
 
-    osc.start(now)
-    osc.stop(now + 0.04)
+    oscillator.start(now)
+    oscillator.stop(now + 0.045)
     noise.start(now)
-    noise.stop(now + 0.04)
-  }, [getAudioContext])
+    noise.stop(now + 0.045)
+    oscillator.addEventListener("ended", () => {
+      oscillator.disconnect()
+      oscillatorGain.disconnect()
+      noise.disconnect()
+      noiseFilter.disconnect()
+      noiseGain.disconnect()
+      spatialOutput.disconnect()
+    }, { once: true })
+  }, [getGraph])
 
   const playSuccessSound = useCallback(() => {
-    const ctx = getAudioContext()
-    if (!ctx) return
+    const graph = getGraph()
+    if (!graph) return
+    const { context, output } = graph
+    const now = context.currentTime
+    const notes = [523.25, 659.25, 783.99]
 
-    const now = ctx.currentTime
-    const notes = [523.25, 659.25, 783.99, 1046.50] // C5, E5, G5, C6
-    
-    notes.forEach((freq, idx) => {
-      const time = now + idx * 0.08 // arpeggio spacing
-
-      const osc = ctx.createOscillator()
-      const gain = ctx.createGain()
-      osc.connect(gain)
-      gain.connect(ctx.destination)
-
-      osc.type = "sine"
-      osc.frequency.setValueAtTime(freq, time)
-
-      // Linear fade-in, exponential decay
-      gain.gain.setValueAtTime(0, time)
-      gain.gain.linearRampToValueAtTime(0.12, time + 0.02)
-      gain.gain.exponentialRampToValueAtTime(0.001, time + 0.22)
-
-      osc.start(time)
-      osc.stop(time + 0.25)
+    notes.forEach((frequency, index) => {
+      const time = now + (index * 0.075)
+      const oscillator = context.createOscillator()
+      const gain = context.createGain()
+      oscillator.connect(gain)
+      gain.connect(output)
+      oscillator.type = "sine"
+      oscillator.frequency.setValueAtTime(frequency, time)
+      gain.gain.setValueAtTime(0.001, time)
+      gain.gain.linearRampToValueAtTime(0.1, time + 0.018)
+      gain.gain.exponentialRampToValueAtTime(0.001, time + 0.2)
+      oscillator.start(time)
+      oscillator.stop(time + 0.22)
+      oscillator.addEventListener("ended", () => {
+        oscillator.disconnect()
+        gain.disconnect()
+      }, { once: true })
     })
-  }, [getAudioContext])
+  }, [getGraph])
 
   const playErrorSound = useCallback(() => {
-    const ctx = getAudioContext()
-    if (!ctx) return
+    const graph = getGraph()
+    if (!graph) return
+    const { context, output } = graph
+    const now = context.currentTime
+    const oscillator = context.createOscillator()
+    const gain = context.createGain()
+    oscillator.connect(gain)
+    gain.connect(output)
+    oscillator.type = "triangle"
+    oscillator.frequency.setValueAtTime(120, now)
+    oscillator.frequency.exponentialRampToValueAtTime(82, now + 0.13)
+    gain.gain.setValueAtTime(0.09, now)
+    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.14)
+    oscillator.start(now)
+    oscillator.stop(now + 0.15)
+    oscillator.addEventListener("ended", () => {
+      oscillator.disconnect()
+      gain.disconnect()
+    }, { once: true })
+  }, [getGraph])
 
-    const now = ctx.currentTime
-
-    const osc1 = ctx.createOscillator()
-    const osc2 = ctx.createOscillator()
-    const gain = ctx.createGain()
-
-    osc1.connect(gain)
-    osc2.connect(gain)
-    gain.connect(ctx.destination)
-
-    osc1.type = "sawtooth"
-    osc2.type = "sawtooth"
-
-    // Buzzy detuned oscillators sliding down
-    osc1.frequency.setValueAtTime(95, now)
-    osc1.frequency.linearRampToValueAtTime(75, now + 0.15)
-    
-    osc2.frequency.setValueAtTime(98, now)
-    osc2.frequency.linearRampToValueAtTime(78, now + 0.15)
-
-    gain.gain.setValueAtTime(0.1, now)
-    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.15)
-
-    osc1.start(now)
-    osc1.stop(now + 0.18)
-    osc2.start(now)
-    osc2.stop(now + 0.18)
-  }, [getAudioContext])
-
-  return {
-    playBeadClack,
-    playSuccessSound,
-    playErrorSound,
-  }
+  return { playBeadClack, playSuccessSound, playErrorSound }
 }

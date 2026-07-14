@@ -1,30 +1,44 @@
 "use client"
 
-import { useState, useEffect, useCallback, useRef } from "react"
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react"
+import {
+  Check,
+  Clock,
+  Flame,
+  Pause,
+  Play,
+  Plus,
+  Minus,
+  RotateCcw,
+  SkipForward,
+  Target,
+  Trophy,
+  X,
+  Zap,
+} from "lucide-react"
+import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Card, CardContent } from "@/components/ui/card"
-import { Switch } from "@/components/ui/switch"
-import { Label } from "@/components/ui/label"
-import { Badge } from "@/components/ui/badge"
-import { cn } from "@/lib/utils"
-import { 
-  Play, 
-  Pause, 
-  RotateCcw, 
-  Zap, 
-  Clock, 
-  Trophy, 
-  Target,
-  TrendingUp,
-  Plus,
-  Flame
-} from "lucide-react"
 import { useAudioSynth } from "@/hooks/use-audio-synth"
+import {
+  describeTechnique,
+  generateOperationChallenge,
+  isOperationChallengeComplete,
+  PRACTICE_TECHNIQUE_FOCUSES,
+  type OperationChallenge,
+  type PracticeOperation,
+  type TechniqueFocus,
+} from "@/lib/soroban-challenges"
+import { getTechniqueProgress, type SorobanMove } from "@/lib/soroban-operations"
+import { cn } from "@/lib/utils"
 
-export type ChallengeType = "represent" | "addition"
+export type ChallengeType = "represent" | PracticeOperation
+type Difficulty = "foundations" | "place-value" | "fluency"
+type Feedback = "correct" | "incorrect" | null
+const NO_ACTIVE_SOROBAN_ACTIONS: ReadonlySet<number> = new Set()
 
 interface TrainingStats {
-  totalChallenges: number
+  totalAttempts: number
   correctAnswers: number
   currentStreak: number
   bestStreak: number
@@ -34,10 +48,14 @@ interface TrainingStats {
 }
 
 interface TrainingModeProps {
+  activeSorobanActionIds?: ReadonlySet<number>
   currentNumber: number
   isBinaryMode: boolean
   maxNumber: number
+  sorobanMoves: readonly SorobanMove[]
+  onInteractionLockChange?: (locked: boolean) => void
   onNewChallenge: (target: number, startingNumber?: number) => void
+  onRequestInstrumentFocus?: () => void
   onReset: () => void
   onSessionEnd?: (session: {
     mode: string
@@ -48,362 +66,639 @@ interface TrainingModeProps {
   }) => void
 }
 
+const initialStats: TrainingStats = {
+  totalAttempts: 0,
+  correctAnswers: 0,
+  currentStreak: 0,
+  bestStreak: 0,
+  bestTime: null,
+  averageTime: null,
+  times: [],
+}
+
+const difficultyLabels: Record<Difficulty, string> = {
+  foundations: "Foundations",
+  "place-value": "Place value",
+  fluency: "Fluency",
+}
+
+const techniqueLabels: Record<TechniqueFocus, string> = {
+  direct: "Direct moves",
+  "five-complement": "Friends of five",
+  "ten-complement": "Friends of ten",
+  "combined-complement": "Combined complements",
+  mixed: "Mixed fluency",
+}
+
+const techniqueDisplayLabels: Record<OperationChallenge["technique"], string> = {
+  direct: "Direct moves",
+  "five-complement": "Friends of five",
+  "ten-complement": "Friends of ten",
+  "combined-complement": "Combined complements",
+}
+
+function formatTime(ms: number) {
+  const seconds = Math.floor(ms / 1000)
+  const centiseconds = Math.floor((ms % 1000) / 10)
+  return `${seconds}.${centiseconds.toString().padStart(2, "0")}s`
+}
+
+function randomInteger(min: number, max: number) {
+  return Math.floor(Math.random() * (max - min + 1)) + min
+}
+
+function requiresPlaceValue(focus: TechniqueFocus) {
+  return focus === "ten-complement"
+    || focus === "combined-complement"
+    || focus === "mixed"
+}
+
 export function TrainingMode({
+  activeSorobanActionIds = NO_ACTIVE_SOROBAN_ACTIONS,
   currentNumber,
   isBinaryMode,
   maxNumber,
+  sorobanMoves,
+  onInteractionLockChange,
   onNewChallenge,
+  onRequestInstrumentFocus,
   onReset,
   onSessionEnd,
 }: TrainingModeProps) {
   const [isActive, setIsActive] = useState(false)
   const [isPaused, setIsPaused] = useState(false)
-  const { playSuccessSound } = useAudioSynth()
   const [targetNumber, setTargetNumber] = useState<number | null>(null)
   const [startingNumber, setStartingNumber] = useState<number | null>(null)
+  const [operationChallenge, setOperationChallenge] = useState<OperationChallenge | null>(null)
   const [challengeType, setChallengeType] = useState<ChallengeType>("represent")
-  const [isAdditionMode, setIsAdditionMode] = useState(false)
+  const [difficulty, setDifficulty] = useState<Difficulty>("foundations")
+  const [techniqueFocus, setTechniqueFocus] = useState<TechniqueFocus>("direct")
   const [elapsedTime, setElapsedTime] = useState(0)
-  const [showFeedback, setShowFeedback] = useState<"correct" | "incorrect" | null>(null)
-  const [stats, setStats] = useState<TrainingStats>({
-    totalChallenges: 0,
-    correctAnswers: 0,
-    currentStreak: 0,
-    bestStreak: 0,
-    bestTime: null,
-    averageTime: null,
-    times: [],
-  })
-  
-  const timerRef = useRef<NodeJS.Timeout | null>(null)
+  const [feedback, setFeedback] = useState<Feedback>(null)
+  const [stats, setStats] = useState<TrainingStats>(initialStats)
+  const { playErrorSound, playSuccessSound } = useAudioSynth()
+
+  const timerRef = useRef<ReturnType<typeof setInterval> | null>(null)
+  const advanceTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null)
+  const feedbackTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null)
+  const instrumentFocusFrameRef = useRef<number | null>(null)
   const startTimeRef = useRef<number | null>(null)
+  const answerLockedRef = useRef(false)
+  const challengeHeadingRef = useRef<HTMLHeadingElement>(null)
+  const focusChallengeRef = useRef(false)
+  const sessionSavedRef = useRef(false)
+  const reportedInteractionLockRef = useRef(false)
+  const sessionSnapshotRef = useRef({
+    active: isActive,
+    challengeType,
+    stats,
+  })
 
-  // Timer logic
-  useEffect(() => {
-    if (isActive && !isPaused && targetNumber !== null) {
-      startTimeRef.current = Date.now() - elapsedTime
-      timerRef.current = setInterval(() => {
-        if (startTimeRef.current) {
-          setElapsedTime(Date.now() - startTimeRef.current)
-        }
-      }, 10)
-    } else {
-      if (timerRef.current) {
-        clearInterval(timerRef.current)
-      }
-    }
-    
-    return () => {
-      if (timerRef.current) {
-        clearInterval(timerRef.current)
-      }
-    }
-  }, [isActive, isPaused, targetNumber])
+  const reportInteractionLock = useCallback((locked: boolean) => {
+    if (reportedInteractionLockRef.current === locked) return
+    reportedInteractionLockRef.current = locked
+    onInteractionLockChange?.(locked)
+  }, [onInteractionLockChange])
 
-  // Check answer automatically when currentNumber matches target
-  useEffect(() => {
-    if (!isActive || isPaused || targetNumber === null || showFeedback) return
+  const difficultyMax = Math.min(maxNumber, isBinaryMode
+    ? difficulty === "foundations" ? 15 : difficulty === "place-value" ? 63 : 255
+    : difficulty === "foundations" ? 9 : difficulty === "place-value" ? 999 : 9999)
 
-    const expectedResult = challengeType === "addition" && startingNumber !== null
-      ? startingNumber + targetNumber
-      : targetNumber
+  const expectedResult = challengeType === "represent"
+    ? targetNumber
+    : operationChallenge?.result ?? null
+  const movementProgress = getTechniqueProgress(
+    sorobanMoves,
+    operationChallenge?.requirements ?? [],
+    {
+      activeActionIds: activeSorobanActionIds,
+      exact: operationChallenge !== null,
+    },
+  )
+  const hasCompleteAnswer = operationChallenge
+    ? isOperationChallengeComplete(currentNumber, operationChallenge, sorobanMoves)
+    : expectedResult !== null && currentNumber === expectedResult
+  const challengeAnnouncement = challengeType !== "represent" && startingNumber !== null
+    ? `New challenge: start at ${startingNumber.toLocaleString()}. ${challengeType === "addition" ? "Add" : "Subtract"} ${targetNumber?.toLocaleString() ?? ""}.`
+    : `New challenge: represent ${targetNumber?.toLocaleString() ?? ""}.`
+  const unmetRequirements = movementProgress.unmatchedRequirementIndexes.flatMap((index) => {
+    const movement = operationChallenge?.requirements[index]
+    return movement ? [movement] : []
+  })
+  const requiresPinch = unmetRequirements.some(
+    (requirement) => requirement.simultaneousGroup !== undefined,
+  )
+  const requiresFingerOrder = unmetRequirements.some(
+    (requirement) => requirement.orderedGroup !== undefined,
+  )
 
-    if (currentNumber === expectedResult) {
-      handleCorrectAnswer()
-    }
-  }, [currentNumber, targetNumber, isActive, isPaused, showFeedback, challengeType, startingNumber])
+  const saveSession = useCallback((snapshot: typeof sessionSnapshotRef.current) => {
+    if (!onSessionEnd || sessionSavedRef.current || snapshot.stats.totalAttempts === 0) return
+    sessionSavedRef.current = true
+    onSessionEnd({
+      mode: isBinaryMode
+        ? "Binary"
+        : snapshot.challengeType === "represent"
+          ? "Soroban (Represent)"
+          : snapshot.challengeType === "addition"
+            ? "Soroban (Addition)"
+            : "Soroban (Subtraction)",
+      correctCount: snapshot.stats.correctAnswers,
+      totalCount: snapshot.stats.totalAttempts,
+      averageTimeMs: snapshot.stats.averageTime ?? 0,
+      bestTimeMs: snapshot.stats.bestTime ?? 0,
+    })
+  }, [isBinaryMode, onSessionEnd])
 
   const generateChallenge = useCallback(() => {
-    setShowFeedback(null)
+    if (advanceTimeoutRef.current) clearTimeout(advanceTimeoutRef.current)
+    if (feedbackTimeoutRef.current) clearTimeout(feedbackTimeoutRef.current)
+
+    const shouldRestoreInstrumentFocus = answerLockedRef.current
+    answerLockedRef.current = false
+    reportInteractionLock(false)
+    setFeedback(null)
     setElapsedTime(0)
     startTimeRef.current = Date.now()
 
-    if (isAdditionMode && !isBinaryMode) {
-      // Addition mode: start with a number, add another
-      const start = Math.floor(Math.random() * Math.floor(maxNumber / 2)) + 1
-      const addend = Math.floor(Math.random() * Math.min(maxNumber - start, Math.floor(maxNumber / 3))) + 1
-      setStartingNumber(start)
-      setTargetNumber(addend)
-      setChallengeType("addition")
-      onNewChallenge(start + addend, start)
-    } else {
-      // Regular represent mode
-      const newTarget = Math.floor(Math.random() * maxNumber) + 1
-      setStartingNumber(null)
-      setTargetNumber(newTarget)
-      setChallengeType("represent")
-      onNewChallenge(newTarget)
+    if (challengeType !== "represent" && !isBinaryMode) {
+      const challenge = generateOperationChallenge(
+        challengeType,
+        techniqueFocus,
+        difficultyMax,
+      )
+      setStartingNumber(challenge.start)
+      setTargetNumber(challenge.operand)
+      setOperationChallenge(challenge)
+      onNewChallenge(challenge.result, challenge.start)
+      if (shouldRestoreInstrumentFocus && onRequestInstrumentFocus) {
+        instrumentFocusFrameRef.current = requestAnimationFrame(() => {
+          instrumentFocusFrameRef.current = null
+          onRequestInstrumentFocus()
+        })
+      }
+      return
     }
-  }, [isAdditionMode, isBinaryMode, maxNumber, onNewChallenge])
+
+    const target = randomInteger(1, difficultyMax)
+    setStartingNumber(null)
+    setTargetNumber(target)
+    setOperationChallenge(null)
+    onNewChallenge(target)
+    if (shouldRestoreInstrumentFocus && onRequestInstrumentFocus) {
+      instrumentFocusFrameRef.current = requestAnimationFrame(() => {
+        instrumentFocusFrameRef.current = null
+        onRequestInstrumentFocus()
+      })
+    }
+  }, [
+    challengeType,
+    difficultyMax,
+    isBinaryMode,
+    onNewChallenge,
+    onRequestInstrumentFocus,
+    reportInteractionLock,
+    techniqueFocus,
+  ])
 
   const handleCorrectAnswer = useCallback(() => {
-    const completionTime = elapsedTime
+    if (answerLockedRef.current) return
+    answerLockedRef.current = true
+    reportInteractionLock(true)
 
-    setShowFeedback("correct")
+    const completionTime = startTimeRef.current === null
+      ? elapsedTime
+      : Date.now() - startTimeRef.current
+
+    setFeedback("correct")
     playSuccessSound()
-    setStats(prev => {
-      const newTimes = [...prev.times, completionTime]
-      const newStreak = prev.currentStreak + 1
+    setStats((previous) => {
+      const times = [...previous.times, completionTime]
+      const currentStreak = previous.currentStreak + 1
       return {
-        totalChallenges: prev.totalChallenges + 1,
-        correctAnswers: prev.correctAnswers + 1,
-        currentStreak: newStreak,
-        bestStreak: Math.max(prev.bestStreak, newStreak),
-        bestTime: prev.bestTime === null ? completionTime : Math.min(prev.bestTime, completionTime),
-        averageTime: newTimes.reduce((a, b) => a + b, 0) / newTimes.length,
-        times: newTimes,
+        totalAttempts: previous.totalAttempts + 1,
+        correctAnswers: previous.correctAnswers + 1,
+        currentStreak,
+        bestStreak: Math.max(previous.bestStreak, currentStreak),
+        bestTime: previous.bestTime === null ? completionTime : Math.min(previous.bestTime, completionTime),
+        averageTime: times.reduce((sum, time) => sum + time, 0) / times.length,
+        times,
       }
     })
 
-    // Auto-advance to next challenge after brief feedback
-    setTimeout(() => {
-      setShowFeedback(null)
-      generateChallenge()
-    }, 800)
-  }, [elapsedTime, generateChallenge, playSuccessSound])
+    advanceTimeoutRef.current = setTimeout(generateChallenge, 700)
+  }, [elapsedTime, generateChallenge, playSuccessSound, reportInteractionLock])
+
+  const handleIncorrectAnswer = useCallback(() => {
+    if (answerLockedRef.current) return
+    setFeedback("incorrect")
+    playErrorSound()
+    setStats((previous) => ({
+      ...previous,
+      totalAttempts: previous.totalAttempts + 1,
+      currentStreak: 0,
+    }))
+    feedbackTimeoutRef.current = setTimeout(() => setFeedback(null), 850)
+  }, [playErrorSound])
+
+  const handleCheckAnswer = () => {
+    if (expectedResult === null || isPaused || feedback !== null) return
+    if (hasCompleteAnswer) handleCorrectAnswer()
+    else handleIncorrectAnswer()
+  }
+
+  const handleSkip = () => {
+    if (isPaused || feedback === "correct") return
+    setStats((previous) => ({
+      ...previous,
+      totalAttempts: previous.totalAttempts + 1,
+      currentStreak: 0,
+    }))
+    generateChallenge()
+  }
+
+  const retryChallenge = useCallback(() => {
+    if (targetNumber === null || isPaused || feedback === "correct") return
+    if (advanceTimeoutRef.current) clearTimeout(advanceTimeoutRef.current)
+    if (feedbackTimeoutRef.current) clearTimeout(feedbackTimeoutRef.current)
+
+    answerLockedRef.current = false
+    setFeedback(null)
+    setElapsedTime(0)
+    startTimeRef.current = Date.now()
+
+    if (operationChallenge) {
+      onNewChallenge(operationChallenge.result, operationChallenge.start)
+      return
+    }
+    onNewChallenge(targetNumber)
+  }, [feedback, isPaused, onNewChallenge, operationChallenge, targetNumber])
 
   const startTraining = () => {
+    focusChallengeRef.current = true
+    sessionSavedRef.current = false
+    setStats(initialStats)
     setIsActive(true)
     setIsPaused(false)
     generateChallenge()
   }
 
-  const pauseTraining = () => {
-    setIsPaused(!isPaused)
+  const togglePause = () => {
+    const nextPaused = !isPaused
+    if (!nextPaused) startTimeRef.current = Date.now() - elapsedTime
+    reportInteractionLock(nextPaused)
+    setIsPaused(nextPaused)
   }
 
   const resetTraining = () => {
-    if (stats.totalChallenges > 0 && onSessionEnd) {
-      onSessionEnd({
-        mode: isBinaryMode 
-          ? "Binary" 
-          : isAdditionMode 
-            ? "Soroban (Addition)" 
-            : "Soroban (Represent)",
-        correctCount: stats.correctAnswers,
-        totalCount: stats.totalChallenges,
-        averageTimeMs: stats.averageTime || 0,
-        bestTimeMs: stats.bestTime || 0,
-      })
+    if (advanceTimeoutRef.current) {
+      clearTimeout(advanceTimeoutRef.current)
+      advanceTimeoutRef.current = null
     }
+    if (feedbackTimeoutRef.current) {
+      clearTimeout(feedbackTimeoutRef.current)
+      feedbackTimeoutRef.current = null
+    }
+    saveSession(sessionSnapshotRef.current)
     setIsActive(false)
     setIsPaused(false)
     setTargetNumber(null)
     setStartingNumber(null)
+    setOperationChallenge(null)
     setElapsedTime(0)
-    setShowFeedback(null)
-    setStats({
-      totalChallenges: 0,
-      correctAnswers: 0,
-      currentStreak: 0,
-      bestStreak: 0,
-      bestTime: null,
-      averageTime: null,
-      times: [],
-    })
+    setFeedback(null)
+    setStats(initialStats)
+    reportInteractionLock(false)
     onReset()
   }
 
-  const formatTime = (ms: number) => {
-    const seconds = Math.floor(ms / 1000)
-    const centiseconds = Math.floor((ms % 1000) / 10)
-    return `${seconds}.${centiseconds.toString().padStart(2, "0")}s`
-  }
+  useEffect(() => {
+    sessionSnapshotRef.current = { active: isActive, challengeType, stats }
+  }, [challengeType, isActive, stats])
 
-  // Not started state
+  useEffect(() => {
+    if (!isActive || targetNumber === null || !focusChallengeRef.current) return
+    const frame = requestAnimationFrame(() => {
+      challengeHeadingRef.current?.focus()
+      focusChallengeRef.current = false
+    })
+    return () => cancelAnimationFrame(frame)
+  }, [isActive, targetNumber])
+
+  useEffect(() => {
+    if (!isActive || isPaused || targetNumber === null || feedback === "correct") return
+    timerRef.current = setInterval(() => {
+      if (startTimeRef.current !== null) setElapsedTime(Date.now() - startTimeRef.current)
+    }, 50)
+
+    return () => {
+      if (timerRef.current) clearInterval(timerRef.current)
+    }
+  }, [feedback, isActive, isPaused, targetNumber])
+
+  useLayoutEffect(() => {
+    if (!isActive || isPaused || feedback || !hasCompleteAnswer) return
+    handleCorrectAnswer()
+  }, [feedback, handleCorrectAnswer, hasCompleteAnswer, isActive, isPaused])
+
+  useEffect(() => {
+    if (!isActive) return
+    const handleRetryShortcut = (event: KeyboardEvent) => {
+      const target = event.target
+      if (
+        event.key.toLowerCase() !== "r"
+        || event.repeat
+        || !(target instanceof HTMLElement)
+        || !target.closest("[data-abacus-keyboard-surface]")
+      ) {
+        return
+      }
+      if (isPaused || feedback === "correct") return
+      event.preventDefault()
+      retryChallenge()
+    }
+    window.addEventListener("keydown", handleRetryShortcut)
+    return () => window.removeEventListener("keydown", handleRetryShortcut)
+  }, [feedback, isActive, isPaused, retryChallenge])
+
+  useEffect(() => {
+    if (!isActive) return
+    const pauseWhenHidden = () => {
+      if (document.visibilityState !== "hidden") return
+      reportInteractionLock(true)
+      setIsPaused(true)
+    }
+    document.addEventListener("visibilitychange", pauseWhenHidden)
+    return () => document.removeEventListener("visibilitychange", pauseWhenHidden)
+  }, [isActive, reportInteractionLock])
+
+  useLayoutEffect(() => {
+    const locked = isActive && (isPaused || feedback === "correct")
+    reportInteractionLock(locked)
+  }, [feedback, isActive, isPaused, reportInteractionLock])
+
+  useEffect(() => () => {
+    if (reportedInteractionLockRef.current) onInteractionLockChange?.(false)
+  }, [onInteractionLockChange])
+
+  useEffect(() => () => {
+    if (timerRef.current) clearInterval(timerRef.current)
+    if (advanceTimeoutRef.current) clearTimeout(advanceTimeoutRef.current)
+    if (feedbackTimeoutRef.current) clearTimeout(feedbackTimeoutRef.current)
+    if (instrumentFocusFrameRef.current) cancelAnimationFrame(instrumentFocusFrameRef.current)
+    saveSession(sessionSnapshotRef.current)
+  }, [saveSession])
+
   if (!isActive) {
     return (
-      <Card className="w-full max-w-2xl mx-auto">
-        <CardContent className="p-6 space-y-6">
-          <div className="text-center space-y-2">
-            <div className="flex items-center justify-center gap-2 text-2xl font-bold">
-              <Zap className="w-6 h-6 text-primary" />
-              Training Mode
+      <Card className="training-panel w-full max-w-2xl mx-auto">
+        <CardContent className="p-5 sm:p-6 space-y-5">
+          <div className="text-center space-y-1.5">
+            <div className="flex items-center justify-center gap-2 text-xl font-bold">
+              <Zap className="w-5 h-5 text-primary" />
+              Focus practice
             </div>
-            <p className="text-muted-foreground">
-              Test your speed and accuracy with timed challenges
+            <p className="text-sm text-muted-foreground">
+              Build accuracy first. Speed follows.
             </p>
           </div>
 
-          {/* Options */}
-          {!isBinaryMode && (
-            <div className="flex items-center justify-center gap-3 p-4 rounded-lg bg-muted/50">
-              <Label htmlFor="addition-mode" className="text-sm font-medium cursor-pointer">
-                Represent Numbers
-              </Label>
-              <Switch
-                id="addition-mode"
-                checked={isAdditionMode}
-                onCheckedChange={setIsAdditionMode}
-              />
-              <Label htmlFor="addition-mode" className="text-sm font-medium flex items-center gap-1.5 cursor-pointer">
-                <Plus className="w-4 h-4" />
-                Addition Mode
-              </Label>
+          <fieldset className="space-y-2">
+            <legend className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
+              Practice type
+            </legend>
+            <div className="training-segments">
+              <button
+                type="button"
+                aria-pressed={challengeType === "represent"}
+                onClick={() => setChallengeType("represent")}
+              >
+                <Target />
+                Represent
+              </button>
+              {!isBinaryMode && (
+                <>
+                  <button
+                    type="button"
+                    aria-pressed={challengeType === "addition"}
+                    onClick={() => {
+                      setChallengeType("addition")
+                      if (difficulty === "foundations" && requiresPlaceValue(techniqueFocus)) {
+                        setDifficulty("place-value")
+                      }
+                    }}
+                  >
+                    <Plus />
+                    Addition
+                  </button>
+                  <button
+                    type="button"
+                    aria-pressed={challengeType === "subtraction"}
+                    onClick={() => {
+                      setChallengeType("subtraction")
+                      if (difficulty === "foundations" && requiresPlaceValue(techniqueFocus)) {
+                        setDifficulty("place-value")
+                      }
+                    }}
+                  >
+                    <Minus />
+                    Subtraction
+                  </button>
+                </>
+              )}
             </div>
+          </fieldset>
+
+          {!isBinaryMode && challengeType !== "represent" && (
+            <label className="grid gap-2 text-xs font-semibold uppercase tracking-wider text-muted-foreground">
+              Technique
+              <select
+                className="training-select"
+                value={techniqueFocus}
+                onChange={(event) => {
+                  const nextFocus = event.target.value as TechniqueFocus
+                  setTechniqueFocus(nextFocus)
+                  if (difficulty === "foundations" && requiresPlaceValue(nextFocus)) {
+                    setDifficulty("place-value")
+                  }
+                }}
+              >
+                {PRACTICE_TECHNIQUE_FOCUSES.map((value) => (
+                  <option value={value} key={value}>
+                    {techniqueLabels[value]}
+                  </option>
+                ))}
+              </select>
+            </label>
           )}
 
-          <div className="flex justify-center">
-            <Button onClick={startTraining} size="lg" className="gap-2 px-8">
-              <Play className="w-5 h-5" />
-              Start Training
-            </Button>
-          </div>
+          <label className="grid gap-2 text-xs font-semibold uppercase tracking-wider text-muted-foreground">
+            Number range
+            <select
+              className="training-select"
+              value={difficulty}
+              onChange={(event) => setDifficulty(event.target.value as Difficulty)}
+            >
+              {(Object.keys(difficultyLabels) as Difficulty[]).map((value) => (
+                <option
+                  value={value}
+                  key={value}
+                  disabled={!isBinaryMode
+                    && challengeType !== "represent"
+                    && value === "foundations"
+                    && requiresPlaceValue(techniqueFocus)}
+                >
+                  {difficultyLabels[value]} · 0–{Math.min(maxNumber, isBinaryMode
+                    ? value === "foundations" ? 15 : value === "place-value" ? 63 : 255
+                    : value === "foundations" ? 9 : value === "place-value" ? 999 : 9999).toLocaleString()}
+                </option>
+              ))}
+            </select>
+          </label>
+
+          <Button onClick={startTraining} size="lg" className="w-full min-h-11 gap-2">
+            <Play />
+            Start practice
+          </Button>
         </CardContent>
       </Card>
     )
   }
 
-  // Active training state
   return (
-    <div className="w-full max-w-2xl mx-auto space-y-4">
-      {/* Stats Bar */}
-      <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+    <div className="training-panel w-full max-w-2xl mx-auto space-y-3">
+      <div className="training-metrics grid grid-cols-3 gap-2">
         <Card className="p-3">
           <div className="flex items-center gap-2">
-            <Flame className={cn(
-              "w-5 h-5",
-              stats.currentStreak >= 5 ? "text-orange-500" : "text-muted-foreground"
-            )} />
+            <Flame className={cn("w-4 h-4", stats.currentStreak >= 5 ? "text-orange-500" : "text-muted-foreground")} />
             <div>
-              <div className="text-xs text-muted-foreground">Streak</div>
-              <div className="font-bold text-lg">{stats.currentStreak}</div>
+              <div className="text-[0.68rem] text-muted-foreground">Streak</div>
+              <div className="font-bold leading-tight">{stats.currentStreak}</div>
             </div>
           </div>
         </Card>
-        
         <Card className="p-3">
           <div className="flex items-center gap-2">
-            <Trophy className="w-5 h-5 text-amber-500" />
+            <Trophy className="w-4 h-4 text-amber-500" />
             <div>
-              <div className="text-xs text-muted-foreground">Best</div>
-              <div className="font-bold text-lg">{stats.bestStreak}</div>
+              <div className="text-[0.68rem] text-muted-foreground">Best time</div>
+              <div className="font-bold leading-tight">{stats.bestTime === null ? "—" : formatTime(stats.bestTime)}</div>
             </div>
           </div>
         </Card>
-        
         <Card className="p-3">
           <div className="flex items-center gap-2">
-            <Clock className="w-5 h-5 text-primary" />
+            <Clock className="w-4 h-4 text-primary" />
             <div>
-              <div className="text-xs text-muted-foreground">Best Time</div>
-              <div className="font-bold text-lg">
-                {stats.bestTime !== null ? formatTime(stats.bestTime) : "--"}
-              </div>
-            </div>
-          </div>
-        </Card>
-        
-        <Card className="p-3">
-          <div className="flex items-center gap-2">
-            <TrendingUp className="w-5 h-5 text-muted-foreground" />
-            <div>
-              <div className="text-xs text-muted-foreground">Average</div>
-              <div className="font-bold text-lg">
-                {stats.averageTime !== null ? formatTime(stats.averageTime) : "--"}
-              </div>
+              <div className="text-[0.68rem] text-muted-foreground">Now</div>
+              <div className="font-mono font-bold leading-tight tabular-nums">{formatTime(elapsedTime)}</div>
             </div>
           </div>
         </Card>
       </div>
 
-      {/* Challenge Card */}
       <Card className={cn(
-        "transition-all duration-300",
-        showFeedback === "correct" && "ring-2 ring-soroban-correct bg-soroban-correct/5"
+        "transition-colors",
+        feedback === "correct" && "ring-2 ring-soroban-correct bg-soroban-correct/5",
+        feedback === "incorrect" && "ring-2 ring-soroban-incorrect bg-soroban-incorrect/5",
       )}>
-        <CardContent className="p-6 space-y-4">
-          {/* Timer */}
-          <div className="flex items-center justify-between">
-            <div className="flex items-center gap-2">
-              {challengeType === "addition" && (
-                <Badge variant="secondary" className="gap-1">
-                  <Plus className="w-3 h-3" />
-                  Addition
-                </Badge>
-              )}
-            </div>
-            <div className={cn(
-              "font-mono text-2xl font-bold tabular-nums",
-              isPaused && "text-muted-foreground"
-            )}>
-              {formatTime(elapsedTime)}
-            </div>
+        <CardContent className="p-4 sm:p-5 space-y-4">
+          <div className="training-challenge-meta flex items-center justify-between gap-2">
+            <Badge variant="secondary">
+              {operationChallenge
+                ? techniqueDisplayLabels[operationChallenge.technique]
+                : difficultyLabels[difficulty]}
+            </Badge>
+            <span className="text-xs text-muted-foreground">
+              {operationChallenge
+                ? `${stats.correctAnswers}/${stats.totalAttempts} · Moves ${movementProgress.matchedCount}/${movementProgress.totalCount}`
+                : `${stats.correctAnswers}/${stats.totalAttempts} correct`}
+            </span>
           </div>
 
-          {/* Challenge Display */}
-          <div className="text-center py-4">
-            {challengeType === "addition" && startingNumber !== null ? (
-              <div className="space-y-2">
-                <p className="text-sm text-muted-foreground">Starting from</p>
-                <div className="text-3xl font-bold text-muted-foreground font-mono">
-                  {startingNumber.toLocaleString()}
-                </div>
-                <div className="flex items-center justify-center gap-3 text-primary">
-                  <Plus className="w-6 h-6" />
-                  <span className="text-4xl font-bold font-mono">
-                    {targetNumber?.toLocaleString()}
-                  </span>
-                </div>
-                <p className="text-xs text-muted-foreground mt-2">
-                  Result: {((startingNumber ?? 0) + (targetNumber ?? 0)).toLocaleString()}
-                </p>
-              </div>
+          <div
+            className="text-center min-h-28 grid place-items-center"
+            role="status"
+            aria-live="polite"
+            aria-atomic="true"
+          >
+            {challengeType !== "represent" && startingNumber !== null ? (
+              <h2
+                ref={challengeHeadingRef}
+                tabIndex={-1}
+                aria-label={challengeAnnouncement}
+                className="rounded-md focus-visible:outline-2 focus-visible:outline-offset-4"
+              >
+                <span className="block text-xs uppercase tracking-wider text-muted-foreground">Start at</span>
+                <span className="block font-mono text-2xl font-bold text-muted-foreground">{startingNumber.toLocaleString()}</span>
+                <span className="flex items-center justify-center gap-2 text-primary">
+                  {challengeType === "addition" ? <Plus /> : <Minus />}
+                  <span className="font-mono text-4xl font-bold">{targetNumber?.toLocaleString()}</span>
+                </span>
+              </h2>
             ) : (
-              <div className="space-y-2">
-                <p className="text-sm text-muted-foreground">Represent this number</p>
-                <div className="text-5xl font-bold text-primary font-mono">
-                  {targetNumber?.toLocaleString()}
-                </div>
-              </div>
+              <h2
+                ref={challengeHeadingRef}
+                tabIndex={-1}
+                aria-label={challengeAnnouncement}
+                className="rounded-md focus-visible:outline-2 focus-visible:outline-offset-4"
+              >
+                <span className="block text-xs uppercase tracking-wider text-muted-foreground">Represent</span>
+                <span className="block font-mono text-5xl font-bold text-primary">{targetNumber?.toLocaleString()}</span>
+              </h2>
             )}
           </div>
 
-          {/* Feedback */}
-          {showFeedback === "correct" && (
-            <div className="flex items-center justify-center gap-2 py-2 text-soroban-correct font-semibold animate-pulse">
-              <Target className="w-5 h-5" />
-              Correct! Next challenge...
-            </div>
-          )}
+          <div className="min-h-7 text-center" role="status" aria-live="polite">
+            {isPaused && <span className="font-semibold text-muted-foreground">Paused · the abacus is locked</span>}
+            {!isPaused && feedback === "correct" && (
+              <span className="inline-flex items-center gap-2 font-semibold text-soroban-correct">
+                <Check /> Correct · next challenge
+              </span>
+            )}
+            {!isPaused && feedback === "incorrect" && (
+              <span className="inline-flex items-center gap-2 font-semibold text-soroban-incorrect">
+                <X /> {operationChallenge
+                  ? movementProgress.unexpectedMoveIndexes.length > 0
+                    ? "Extra movement detected · press Retry and use only the taught exchange"
+                    : currentNumber === expectedResult && !movementProgress.isComplete
+                    ? requiresPinch
+                      ? "Pinch both decks together · keyboard: hold P and press Down for 7–9"
+                      : requiresFingerOrder
+                        ? "Use the taught finger order on each rod"
+                        : "Use the physical exchange, not the final digit shortcut"
+                    : `Try ${describeTechnique(operationChallenge)}`
+                  : "Keep going · check each place"}
+              </span>
+            )}
+          </div>
 
-          {/* Controls */}
-          <div className="flex items-center justify-center gap-3">
-            <Button
-              variant="outline"
-              size="sm"
-              onClick={pauseTraining}
-              className="gap-2"
-            >
-              {isPaused ? <Play className="w-4 h-4" /> : <Pause className="w-4 h-4" />}
+          <div className="training-controls">
+            <Button onClick={handleCheckAnswer} disabled={isPaused || feedback !== null} className="min-h-11">
+              <Check />
+              Check
+            </Button>
+            <Button variant="outline" onClick={togglePause} className="min-h-11">
+              {isPaused ? <Play /> : <Pause />}
               {isPaused ? "Resume" : "Pause"}
             </Button>
             <Button
               variant="outline"
-              size="sm"
-              onClick={generateChallenge}
-              className="gap-2"
-              disabled={showFeedback !== null}
+              onClick={retryChallenge}
+              disabled={isPaused || feedback === "correct"}
+              className="min-h-11"
+              aria-keyshortcuts="R"
             >
-              <RotateCcw className="w-4 h-4" />
+              <RotateCcw />
+              Retry
+            </Button>
+            <Button variant="outline" onClick={handleSkip} disabled={isPaused || feedback === "correct"} className="min-h-11">
+              <SkipForward />
               Skip
             </Button>
-            <Button
-              variant="ghost"
-              size="sm"
-              onClick={resetTraining}
-              className="gap-2 text-muted-foreground"
-            >
-              End Session
+            <Button variant="ghost" onClick={resetTraining} className="min-h-11 text-muted-foreground">
+              End
             </Button>
-          </div>
-
-          {/* Session Stats */}
-          <div className="flex items-center justify-center gap-4 pt-2 text-sm text-muted-foreground border-t">
-            <span>Challenges: {stats.totalChallenges}</span>
-            <span>Accuracy: {stats.totalChallenges > 0 
-              ? Math.round((stats.correctAnswers / stats.totalChallenges) * 100) 
-              : 0}%</span>
           </div>
         </CardContent>
       </Card>

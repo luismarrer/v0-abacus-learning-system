@@ -1,8 +1,19 @@
 "use client"
 
 import { useState, useEffect } from "react"
-import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
+import { Card, CardContent, CardHeader } from "@/components/ui/card"
 import { Button } from "@/components/ui/button"
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+  AlertDialogTrigger,
+} from "@/components/ui/alert-dialog"
 import {
   ResponsiveContainer,
   LineChart,
@@ -21,20 +32,14 @@ import {
   Percent, 
   TrendingUp, 
   Trash2, 
-  Download, 
-  History,
-  Info
+  Download,
+  History
 } from "lucide-react"
-
-export interface SessionLog {
-  id: string
-  timestamp: number
-  mode: string // "Soroban (Represent)" | "Soroban (Addition)" | "Binary"
-  correctCount: number
-  totalCount: number
-  averageTimeMs: number
-  bestTimeMs: number
-}
+import {
+  clearSessionHistory,
+  readSessionHistory,
+  type SessionLog,
+} from "@/lib/session-history"
 
 export function StatsDashboard() {
   const [history, setHistory] = useState<SessionLog[]>([])
@@ -43,21 +48,11 @@ export function StatsDashboard() {
   // Avoid hydration mismatch by waiting for client-side mounting
   useEffect(() => {
     setMounted(true)
-    const stored = localStorage.getItem("soroban-learning-stats-v1")
-    if (stored) {
-      try {
-        setHistory(JSON.parse(stored))
-      } catch (e) {
-        console.error("Failed to parse local stats history", e)
-      }
-    }
+    setHistory(readSessionHistory())
   }, [])
 
   const handleClearHistory = () => {
-    if (confirm("Are you sure you want to clear all stats and training history?")) {
-      localStorage.removeItem("soroban-learning-stats-v1")
-      setHistory([])
-    }
+    if (clearSessionHistory()) setHistory([])
   }
 
   const handleExportHistory = () => {
@@ -79,9 +74,9 @@ export function StatsDashboard() {
       <Card className="w-full max-w-2xl mx-auto mt-6">
         <CardContent className="p-12 text-center space-y-4">
           <History className="w-12 h-12 text-muted-foreground mx-auto opacity-60" />
-          <h3 className="text-xl font-bold">No history recorded yet</h3>
+          <h2 className="text-xl font-bold">No history recorded yet</h2>
           <p className="text-muted-foreground max-w-md mx-auto">
-            Complete at least one timed challenge in <strong>Training Mode</strong> and click "End Session" to save your stats and view graphs.
+            Complete at least one timed challenge in <strong>Training Mode</strong> and choose End to save your stats and view graphs.
           </p>
         </CardContent>
       </Card>
@@ -93,15 +88,23 @@ export function StatsDashboard() {
   const totalAttempts = history.reduce((sum, session) => sum + session.totalCount, 0)
   const overallAccuracy = totalAttempts > 0 ? Math.round((totalSolved / totalAttempts) * 100) : 0
 
-  const averageSolveTime = history.reduce((sum, session) => sum + session.averageTimeMs, 0) / history.length
-  const bestSolveTime = Math.min(...history.map(session => session.bestTimeMs))
+  const timedAnswers = history.reduce((sum, session) => sum + session.correctCount, 0)
+  const averageSolveTime = timedAnswers > 0
+    ? history.reduce((sum, session) => sum + session.averageTimeMs * session.correctCount, 0) / timedAnswers
+    : 0
+  const validBestTimes = history
+    .filter((session) => session.correctCount > 0 && session.bestTimeMs > 0)
+    .map((session) => session.bestTimeMs)
+  const bestSolveTime = validBestTimes.length > 0 ? Math.min(...validBestTimes) : 0
 
   // Prepare chart data: format timestamp to readable date/time
-  const chartData = history.map((session, idx) => ({
+  const chartData = [...history].reverse().map((session, idx) => ({
     name: `Session ${idx + 1}`,
-    date: new Date(session.timestamp).toLocaleDateString(undefined, { month: 'short', day: 'numeric' }),
-    avgTime: Math.round(session.averageTimeMs / 10) / 100, // in seconds
-    bestTime: Math.round(session.bestTimeMs / 10) / 100, // in seconds
+    date: new Date(session.timestamp).toLocaleDateString(undefined, { month: "short", day: "numeric" }),
+    avgTime: session.correctCount > 0 ? Math.round(session.averageTimeMs / 10) / 100 : null,
+    bestTime: session.correctCount > 0 && session.bestTimeMs > 0
+      ? Math.round(session.bestTimeMs / 10) / 100
+      : null,
     accuracy: Math.round((session.correctCount / session.totalCount) * 100),
     correct: session.correctCount,
     total: session.totalCount
@@ -114,103 +117,113 @@ export function StatsDashboard() {
   }
 
   return (
-    <div className="space-y-6">
+    <div className="min-w-0 space-y-6">
       {/* Metrics Grid */}
-      <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
+      <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
         <Card>
-          <CardContent className="p-4 flex items-center gap-3">
+          <CardContent className="flex min-w-0 items-center gap-3 p-4">
             <div className="p-2 bg-emerald-500/10 rounded-lg text-emerald-500">
               <Percent className="w-5 h-5" />
             </div>
-            <div>
-              <div className="text-xs text-muted-foreground">Overall Accuracy</div>
+            <div className="min-w-0">
+              <div className="break-words text-xs text-muted-foreground">Overall Accuracy</div>
               <div className="text-xl font-bold font-mono">{overallAccuracy}%</div>
             </div>
           </CardContent>
         </Card>
 
         <Card>
-          <CardContent className="p-4 flex items-center gap-3">
+          <CardContent className="flex min-w-0 items-center gap-3 p-4">
             <div className="p-2 bg-amber-500/10 rounded-lg text-amber-500">
               <Trophy className="w-5 h-5" />
             </div>
-            <div>
-              <div className="text-xs text-muted-foreground">Total Solved</div>
+            <div className="min-w-0">
+              <div className="break-words text-xs text-muted-foreground">Total Solved</div>
               <div className="text-xl font-bold font-mono">{totalSolved} / {totalAttempts}</div>
             </div>
           </CardContent>
         </Card>
 
         <Card>
-          <CardContent className="p-4 flex items-center gap-3">
+          <CardContent className="flex min-w-0 items-center gap-3 p-4">
             <div className="p-2 bg-blue-500/10 rounded-lg text-blue-500">
               <Clock className="w-5 h-5" />
             </div>
-            <div>
-              <div className="text-xs text-muted-foreground">Average Speed</div>
-              <div className="text-xl font-bold font-mono">{formatTime(averageSolveTime)}</div>
+            <div className="min-w-0">
+              <div className="break-words text-xs text-muted-foreground">Average Speed</div>
+              <div className="text-xl font-bold font-mono">{timedAnswers > 0 ? formatTime(averageSolveTime) : "—"}</div>
             </div>
           </CardContent>
         </Card>
 
         <Card>
-          <CardContent className="p-4 flex items-center gap-3">
+          <CardContent className="flex min-w-0 items-center gap-3 p-4">
             <div className="p-2 bg-purple-500/10 rounded-lg text-purple-500">
               <TrendingUp className="w-5 h-5" />
             </div>
-            <div>
-              <div className="text-xs text-muted-foreground">Personal Best</div>
-              <div className="text-xl font-bold font-mono">{formatTime(bestSolveTime)}</div>
+            <div className="min-w-0">
+              <div className="break-words text-xs text-muted-foreground">Personal Best</div>
+              <div className="text-xl font-bold font-mono">{validBestTimes.length > 0 ? formatTime(bestSolveTime) : "—"}</div>
             </div>
           </CardContent>
         </Card>
       </div>
 
       {/* Graphs */}
-      <div className="grid md:grid-cols-2 gap-6">
+      <div className="grid min-w-0 gap-6 xl:grid-cols-2">
         {/* Speed Line Chart */}
-        <Card>
+        <Card role="region" aria-labelledby="solve-time-heading">
           <CardHeader className="pb-2">
-            <CardTitle className="text-lg font-bold flex items-center gap-2">
+            <h2 id="solve-time-heading" className="flex items-center gap-2 text-lg font-bold leading-none">
               <Clock className="w-4 h-4 text-muted-foreground" />
               Solve Time Trend (Speed)
-            </CardTitle>
+            </h2>
           </CardHeader>
           <CardContent className="h-64">
             <ResponsiveContainer width="100%" height="100%">
-              <LineChart data={chartData} margin={{ top: 10, right: 10, left: -20, bottom: 0 }}>
+              <LineChart
+                data={chartData}
+                desc="Average and best solve time in seconds for each saved practice session."
+                margin={{ top: 10, right: 10, left: -20, bottom: 0 }}
+                title="Solve time trend chart"
+              >
                 <CartesianGrid strokeDasharray="3 3" opacity={0.15} />
-                <XAxis dataKey="name" stroke="#888888" fontSize={11} tickLine={false} />
-                <YAxis stroke="#888888" fontSize={11} tickLine={false} label={{ value: 'Seconds', angle: -90, position: 'insideLeft', offset: 5, style: { fill: '#888888', fontSize: 10 } }} />
+                <XAxis dataKey="name" stroke="var(--muted-foreground)" fontSize={11} tickLine={false} />
+                <YAxis stroke="var(--muted-foreground)" fontSize={11} tickLine={false} label={{ value: "Seconds", angle: -90, position: "insideLeft", offset: 5, style: { fill: "var(--muted-foreground)", fontSize: 10 } }} />
                 <Tooltip 
-                  contentStyle={{ backgroundColor: 'var(--card)', borderColor: 'var(--border)', borderRadius: '8px' }}
-                  labelStyle={{ fontWeight: 'bold' }}
+                  contentStyle={{ backgroundColor: "var(--card)", borderColor: "var(--border)", borderRadius: "8px" }}
+                  labelStyle={{ fontWeight: "bold" }}
                 />
                 <Legend verticalAlign="top" height={36} iconType="circle" wrapperStyle={{ fontSize: 12 }} />
                 <Line name="Avg Solve Time" type="monotone" dataKey="avgTime" stroke="var(--primary)" strokeWidth={2} dot={{ r: 4 }} activeDot={{ r: 6 }} />
-                <Line name="Best Solve Time" type="monotone" dataKey="bestTime" stroke="var(--color-soroban-bead-highlight, #3b82f6)" strokeWidth={1.5} strokeDasharray="4 4" dot={{ r: 3 }} />
+                <Line name="Best Solve Time" type="monotone" dataKey="bestTime" stroke="var(--chart-best-time)" strokeWidth={1.5} strokeDasharray="4 4" dot={{ r: 3 }} />
               </LineChart>
             </ResponsiveContainer>
           </CardContent>
         </Card>
 
         {/* Accuracy Bar Chart */}
-        <Card>
+        <Card role="region" aria-labelledby="accuracy-heading">
           <CardHeader className="pb-2">
-            <CardTitle className="text-lg font-bold flex items-center gap-2">
+            <h2 id="accuracy-heading" className="flex items-center gap-2 text-lg font-bold leading-none">
               <Percent className="w-4 h-4 text-muted-foreground" />
               Session Accuracy
-            </CardTitle>
+            </h2>
           </CardHeader>
           <CardContent className="h-64">
             <ResponsiveContainer width="100%" height="100%">
-              <BarChart data={chartData} margin={{ top: 10, right: 10, left: -20, bottom: 0 }}>
+              <BarChart
+                data={chartData}
+                desc="Accuracy percentage for each saved practice session."
+                margin={{ top: 10, right: 10, left: -20, bottom: 0 }}
+                title="Session accuracy chart"
+              >
                 <CartesianGrid strokeDasharray="3 3" opacity={0.15} />
-                <XAxis dataKey="name" stroke="#888888" fontSize={11} tickLine={false} />
-                <YAxis stroke="#888888" fontSize={11} tickLine={false} unit="%" />
+                <XAxis dataKey="name" stroke="var(--muted-foreground)" fontSize={11} tickLine={false} />
+                <YAxis stroke="var(--muted-foreground)" fontSize={11} tickLine={false} unit="%" />
                 <Tooltip
-                  contentStyle={{ backgroundColor: 'var(--card)', borderColor: 'var(--border)', borderRadius: '8px' }}
-                  labelStyle={{ fontWeight: 'bold' }}
+                  contentStyle={{ backgroundColor: "var(--card)", borderColor: "var(--border)", borderRadius: "8px" }}
+                  labelStyle={{ fontWeight: "bold" }}
                 />
                 <Legend verticalAlign="top" height={36} iconType="rect" wrapperStyle={{ fontSize: 12 }} />
                 <Bar name="Accuracy %" dataKey="accuracy" fill="var(--color-soroban-correct, #10b981)" radius={[4, 4, 0, 0]} />
@@ -221,25 +234,52 @@ export function StatsDashboard() {
       </div>
 
       {/* History Table */}
-      <Card>
-        <CardHeader className="flex flex-row items-center justify-between pb-2">
-          <CardTitle className="text-lg font-bold flex items-center gap-2">
+      <Card role="region" aria-labelledby="history-heading">
+        <CardHeader className="flex flex-row flex-wrap items-center justify-between gap-3 pb-2">
+          <h2 id="history-heading" className="flex items-center gap-2 text-lg font-bold leading-none">
             <History className="w-4 h-4 text-muted-foreground" />
             History Log
-          </CardTitle>
-          <div className="flex gap-2">
-            <Button variant="outline" size="sm" onClick={handleExportHistory} className="gap-1">
+          </h2>
+          <div className="flex flex-wrap justify-end gap-2">
+            <Button variant="outline" size="sm" onClick={handleExportHistory} className="min-h-11 gap-1">
               <Download className="w-3.5 h-3.5" />
               Export
             </Button>
-            <Button variant="outline" size="sm" onClick={handleClearHistory} className="gap-1 text-destructive hover:bg-destructive/10 hover:text-destructive">
-              <Trash2 className="w-3.5 h-3.5" />
-              Reset Stats
-            </Button>
+            <AlertDialog>
+              <AlertDialogTrigger asChild>
+                <Button variant="outline" size="sm" className="min-h-11 gap-1 text-destructive hover:bg-destructive/10 hover:text-destructive">
+                  <Trash2 className="w-3.5 h-3.5" />
+                  Reset Stats
+                </Button>
+              </AlertDialogTrigger>
+              <AlertDialogContent>
+                <AlertDialogHeader>
+                  <AlertDialogTitle>Clear all practice history?</AlertDialogTitle>
+                  <AlertDialogDescription>
+                    This permanently removes every saved session, accuracy score, and time record from this device.
+                  </AlertDialogDescription>
+                </AlertDialogHeader>
+                <AlertDialogFooter>
+                  <AlertDialogCancel className="min-h-11">Keep history</AlertDialogCancel>
+                  <AlertDialogAction
+                    className="min-h-11 bg-destructive text-destructive-foreground hover:bg-destructive/90"
+                    onClick={handleClearHistory}
+                  >
+                    Clear history
+                  </AlertDialogAction>
+                </AlertDialogFooter>
+              </AlertDialogContent>
+            </AlertDialog>
           </div>
         </CardHeader>
-        <CardContent className="overflow-x-auto">
+        <CardContent
+          aria-label="Scrollable saved practice session history"
+          className="overflow-x-auto rounded-md focus-visible:outline-2 focus-visible:outline-offset-2"
+          role="region"
+          tabIndex={0}
+        >
           <table className="w-full text-sm border-collapse text-left">
+            <caption className="sr-only">Saved practice session history</caption>
             <thead>
               <tr className="border-b text-muted-foreground text-xs uppercase">
                 <th className="py-2 px-3">Date</th>
@@ -268,9 +308,9 @@ export function StatsDashboard() {
                       </span>
                     </td>
                     <td className="py-2 px-3 font-mono">{session.correctCount} / {session.totalCount}</td>
-                    <td className="py-2 px-3 font-mono font-bold text-emerald-500">{accuracy}%</td>
-                    <td className="py-2 px-3 font-mono">{formatTime(session.averageTimeMs)}</td>
-                    <td className="py-2 px-3 font-mono">{formatTime(session.bestTimeMs)}</td>
+                    <td className="py-2 px-3 font-mono font-bold text-[var(--soroban-correct)]">{accuracy}%</td>
+                    <td className="py-2 px-3 font-mono">{session.correctCount > 0 ? formatTime(session.averageTimeMs) : "—"}</td>
+                    <td className="py-2 px-3 font-mono">{session.correctCount > 0 && session.bestTimeMs > 0 ? formatTime(session.bestTimeMs) : "—"}</td>
                   </tr>
                 )
               })}

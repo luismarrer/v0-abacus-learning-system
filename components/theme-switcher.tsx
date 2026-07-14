@@ -5,11 +5,11 @@ import { Button } from "@/components/ui/button"
 import {
   DropdownMenu,
   DropdownMenuContent,
-  DropdownMenuItem,
+  DropdownMenuRadioGroup,
+  DropdownMenuRadioItem,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu"
-import { Palette, Check } from "lucide-react"
-import { cn } from "@/lib/utils"
+import { Palette } from "lucide-react"
 
 const themes: { value: SorobanTheme; label: string; description: string }[] = [
   {
@@ -35,28 +35,34 @@ export function ThemeSwitcher() {
   return (
     <DropdownMenu>
       <DropdownMenuTrigger asChild>
-        <Button variant="outline" size="sm" className="gap-2">
+        <Button
+          variant="outline"
+          size="icon-lg"
+          className="touch-control"
+          aria-label="Choose visual theme"
+          title="Choose visual theme"
+        >
           <Palette className="w-4 h-4" />
-          <span className="hidden sm:inline">Theme</span>
         </Button>
       </DropdownMenuTrigger>
       <DropdownMenuContent align="end" className="w-56">
-        {themes.map((t) => (
-          <DropdownMenuItem
-            key={t.value}
-            onClick={() => setTheme(t.value)}
-            className={cn(
-              "flex items-center justify-between cursor-pointer",
-              theme === t.value && "bg-accent"
-            )}
-          >
-            <div className="flex flex-col">
-              <span className="font-medium">{t.label}</span>
-              <span className="text-xs text-muted-foreground">{t.description}</span>
-            </div>
-            {theme === t.value && <Check className="w-4 h-4 text-primary" />}
-          </DropdownMenuItem>
-        ))}
+        <DropdownMenuRadioGroup
+          value={theme}
+          onValueChange={(value) => setTheme(value as SorobanTheme)}
+        >
+          {themes.map((option) => (
+            <DropdownMenuRadioItem
+              key={option.value}
+              value={option.value}
+              className="cursor-pointer"
+            >
+              <div className="flex flex-col">
+                <span className="font-medium">{option.label}</span>
+                <span className="text-xs text-muted-foreground">{option.description}</span>
+              </div>
+            </DropdownMenuRadioItem>
+          ))}
+        </DropdownMenuRadioGroup>
       </DropdownMenuContent>
     </DropdownMenu>
   )

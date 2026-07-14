@@ -1,2 +1,6 @@
 allowBuilds:
-  sharp: set this to true or false
+  sharp: false
+  unrs-resolver: false
+
+overrides:
+  postcss: 8.5.19

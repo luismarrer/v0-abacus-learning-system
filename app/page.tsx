@@ -1,37 +1,57 @@
 "use client"
 
-import { useState, useCallback, useEffect } from "react"
-import { Abacus, type SorobanState } from "@/components/abacus"
-import { BinaryAbacus, type BinaryState } from "@/components/binary-abacus"
-import { NumberDisplay } from "@/components/number-display"
-import { BinaryNumberDisplay } from "@/components/binary-number-display"
+import { useState, useCallback, useEffect, useRef } from "react"
+import { type SorobanState } from "@/components/abacus"
+import { type BinaryState } from "@/components/binary-abacus"
+import { AbacusWorkspace } from "@/components/abacus-workspace"
 import { TrainingMode } from "@/components/training-mode"
 import { InfoPanel } from "@/components/info-panel"
 import { SorobanThemeProvider } from "@/components/soroban-theme-provider"
+import { SensorySettingsProvider, useSensorySettings } from "@/components/sensory-provider"
 import { ThemeSwitcher } from "@/components/theme-switcher"
-import { LandscapePrompt } from "@/components/landscape-prompt"
 import { Button } from "@/components/ui/button"
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
-import { Switch } from "@/components/ui/switch"
-import { Label } from "@/components/ui/label"
-import { RotateCcw, BookOpen, Zap, Binary, BarChart2, GraduationCap } from "lucide-react"
+import {
+  BarChart2,
+  Binary,
+  BookOpen,
+  Eye,
+  EyeOff,
+  GraduationCap,
+  Maximize2,
+  Minimize2,
+  RotateCcw,
+  Vibrate,
+  Volume2,
+  VolumeX,
+  Zap,
+} from "lucide-react"
 import { useAudioSynth } from "@/hooks/use-audio-synth"
-import { StatsDashboard, type SessionLog } from "@/components/stats-dashboard"
+import { StatsDashboard } from "@/components/stats-dashboard"
 import { TutorialMode } from "@/components/tutorial-mode"
 import {
   calculateTotal,
   numberToSorobanStates,
   calculateBinaryTotal,
-  numberToBinaryState
+  numberToBinaryState,
+  SOROBAN_COLUMN_COUNT,
 } from "@/lib/abacus-math"
+import { appendSessionHistory, type SessionLog } from "@/lib/session-history"
+import {
+  applySorobanMove,
+  appendSorobanMove,
+  createSorobanActionId,
+  createSorobanMove,
+  type SorobanMove,
+} from "@/lib/soroban-operations"
 
 // Initial state: all beads inactive
-const initialColumnStates: SorobanState[] = [
-  { heaven: false, earth: 0 },
-  { heaven: false, earth: 0 },
-  { heaven: false, earth: 0 },
-  { heaven: false, earth: 0 },
-]
+const createInitialColumnStates = (): SorobanState[] => Array.from(
+  { length: SOROBAN_COLUMN_COUNT },
+  () => ({ heaven: false, earth: 0 }),
+)
+
+const initialColumnStates = createInitialColumnStates()
 
 // Initial binary state: 8 bits all off
 const initialBinaryState: BinaryState = [false, false, false, false, false, false, false, false]
@@ -39,10 +59,30 @@ const initialBinaryState: BinaryState = [false, false, false, false, false, fals
 function SorobanApp() {
   const [columnStates, setColumnStates] = useState<SorobanState[]>(initialColumnStates)
   const [binaryBits, setBinaryBits] = useState<BinaryState>(initialBinaryState)
+  const [sorobanMoves, setSorobanMoves] = useState<SorobanMove[]>([])
+  const [activeSorobanActionIds, setActiveSorobanActionIds] = useState<ReadonlySet<number>>(
+    () => new Set(),
+  )
   const [isBinaryMode, setIsBinaryMode] = useState(false)
   const [mode, setMode] = useState<"explore" | "training" | "stats" | "tutorial">("explore")
-  const [focusedColumnIndex, setFocusedColumnIndex] = useState<number | null>(3)
+  const [focusedColumnIndex, setFocusedColumnIndex] = useState<number | null>(SOROBAN_COLUMN_COUNT - 1)
+  const [showGuides, setShowGuides] = useState(true)
+  const [instrumentFocus, setInstrumentFocus] = useState(false)
+  const [interactionEpoch, setInteractionEpoch] = useState(0)
+  const [trainingInteractionLocked, setTrainingInteractionLocked] = useState(false)
+  const keyboardPinchActionRef = useRef<{
+    actionId: number
+    columnIndex: number
+  } | null>(null)
   const { playBeadClack } = useAudioSynth()
+  const {
+    hapticsEnabled,
+    hapticsSupported,
+    pulseHaptic,
+    setHapticsEnabled,
+    setSoundEnabled,
+    soundEnabled,
+  } = useSensorySettings()
 
   // Calculate current number from column states
   const currentNumber = calculateTotal(columnStates)
@@ -50,50 +90,121 @@ function SorobanApp() {
   // Calculate current number from binary bits
   const currentBinaryNumber = calculateBinaryTotal(binaryBits)
 
+  const handleSorobanActionStateChange = useCallback((actionId: number, active: boolean) => {
+    setActiveSorobanActionIds((previous) => {
+      if (active === previous.has(actionId)) return previous
+      const next = new Set(previous)
+      if (active) next.add(actionId)
+      else next.delete(actionId)
+      return next
+    })
+  }, [])
 
+  const cancelActiveInteractions = useCallback(() => {
+    keyboardPinchActionRef.current = null
+    setActiveSorobanActionIds(new Set())
+    setInteractionEpoch((previous) => previous + 1)
+  }, [])
+  const handleColumnChange = useCallback((
+    columnIndex: number,
+    state: SorobanState,
+    move?: SorobanMove,
+  ) => {
+    setColumnStates((previous) => move
+      ? applySorobanMove(previous, move)
+      : previous.map((column, index) => index === columnIndex ? state : column))
+    setFocusedColumnIndex(columnIndex)
+    if (move) setSorobanMoves((previous) => appendSorobanMove(previous, move))
+    pulseHaptic(8)
 
-  const handleColumnChange = useCallback((columnIndex: number, state: SorobanState) => {
-    const oldState = columnStates[columnIndex]
-    const newStates = [...columnStates]
-    newStates[columnIndex] = state
-    setColumnStates(newStates)
-
-    if (oldState.heaven !== state.heaven) {
-      playBeadClack("heaven")
-    } else if (oldState.earth !== state.earth) {
-      playBeadClack("earth")
-    }
-  }, [columnStates, playBeadClack])
+    const pan = ((columnIndex / (SOROBAN_COLUMN_COUNT - 1)) * 1.4) - 0.7
+    playBeadClack(move?.deck === "heaven" ? "heaven" : "earth", pan)
+  }, [playBeadClack, pulseHaptic])
 
   const handleBitToggle = useCallback((bitIndex: number) => {
-    const newBits = [...binaryBits]
-    newBits[bitIndex] = !newBits[bitIndex]
-    setBinaryBits(newBits)
-    playBeadClack("soft")
-  }, [binaryBits, playBeadClack])
+    setBinaryBits((previous) => previous.map((bit, index) => (
+      index === bitIndex ? !bit : bit
+    )) as BinaryState)
+    setFocusedColumnIndex(bitIndex)
+    pulseHaptic(6)
+    const pan = ((bitIndex / (initialBinaryState.length - 1)) * 1.4) - 0.7
+    playBeadClack("soft", pan)
+  }, [playBeadClack, pulseHaptic])
+
+  const replaceColumnStates = useCallback((states: SorobanState[]) => {
+    setColumnStates(states.map((state) => ({ ...state })))
+    setSorobanMoves([])
+    cancelActiveInteractions()
+  }, [cancelActiveInteractions])
+
+  const replaceBinaryBits = useCallback((bits: BinaryState) => {
+    setBinaryBits([...bits])
+    cancelActiveInteractions()
+  }, [cancelActiveInteractions])
 
   const handleReset = useCallback(() => {
+    const hadValue = isBinaryMode ? currentBinaryNumber !== 0 : currentNumber !== 0
     if (isBinaryMode) {
-      setBinaryBits([...initialBinaryState])
+      replaceBinaryBits(initialBinaryState)
     } else {
-      setColumnStates(initialColumnStates.map(s => ({ ...s })))
+      replaceColumnStates(createInitialColumnStates())
     }
-  }, [isBinaryMode])
+    if (hadValue) {
+      pulseHaptic([5, 14, 5])
+      playBeadClack("soft", -0.45)
+      playBeadClack("soft", 0)
+      playBeadClack("soft", 0.45)
+    }
+  }, [
+    currentBinaryNumber,
+    currentNumber,
+    isBinaryMode,
+    playBeadClack,
+    pulseHaptic,
+    replaceBinaryBits,
+    replaceColumnStates,
+  ])
+
+  const handleInstrumentChange = useCallback((binary: boolean) => {
+    if (binary === isBinaryMode) return
+
+    setIsBinaryMode(binary)
+    setFocusedColumnIndex(binary ? 7 : SOROBAN_COLUMN_COUNT - 1)
+    if (binary) {
+      replaceBinaryBits(initialBinaryState)
+    }
+    else replaceColumnStates(createInitialColumnStates())
+  }, [isBinaryMode, replaceBinaryBits, replaceColumnStates])
 
   // Training mode: set up a challenge with target (and optionally starting number for addition)
   const handleNewChallenge = useCallback((target: number, startingNumber?: number) => {
     if (isBinaryMode) {
-      setBinaryBits(numberToBinaryState(0)) // start challenge from 0
+      replaceBinaryBits(numberToBinaryState(0)) // start challenge from 0
     } else {
       if (startingNumber !== undefined) {
         // Addition mode: start with the starting number already set
-        setColumnStates(numberToSorobanStates(startingNumber))
+        replaceColumnStates(numberToSorobanStates(startingNumber))
       } else {
         // Represent mode: start from zero
-        setColumnStates(initialColumnStates.map(s => ({ ...s })))
+        replaceColumnStates(createInitialColumnStates())
       }
     }
-  }, [isBinaryMode])
+  }, [isBinaryMode, replaceBinaryBits, replaceColumnStates])
+
+  const toggleGuides = useCallback(() => {
+    cancelActiveInteractions()
+    setShowGuides((visible) => !visible)
+  }, [cancelActiveInteractions])
+
+  const toggleInstrumentFocus = useCallback(() => {
+    cancelActiveInteractions()
+    setInstrumentFocus((focused) => !focused)
+  }, [cancelActiveInteractions])
+
+  const handleTrainingInteractionLockChange = useCallback((locked: boolean) => {
+    if (locked) cancelActiveInteractions()
+    setTrainingInteractionLocked(locked)
+  }, [cancelActiveInteractions])
 
   const handleSessionEnd = useCallback((sessionData: {
     mode: string
@@ -108,58 +219,98 @@ function SorobanApp() {
       ...sessionData
     }
 
-    const stored = localStorage.getItem("soroban-learning-stats-v1")
-    let history: SessionLog[] = []
-    if (stored) {
-      try {
-        history = JSON.parse(stored)
-      } catch (e) {
-        console.error("Failed to parse history", e)
-      }
-    }
-    history.unshift(newSession)
-    localStorage.setItem("soroban-learning-stats-v1", JSON.stringify(history))
+    appendSessionHistory(newSession)
   }, [])
 
-  // Global Keyboard Event Listener for Navigation & Input
+  const requestInstrumentFocus = useCallback((index: number, binary: boolean) => {
+    setFocusedColumnIndex(index)
+    requestAnimationFrame(() => {
+      const selector = binary
+        ? `[data-bit-index="${index}"] button`
+        : `[data-column-index="${index}"] .soroban-bead`
+      document.querySelector<HTMLButtonElement>(selector)?.focus({ preventScroll: true })
+    })
+  }, [])
+
+  const restoreTrainingInstrumentFocus = useCallback(() => {
+    requestInstrumentFocus(
+      focusedColumnIndex ?? (isBinaryMode ? 7 : SOROBAN_COLUMN_COUNT - 1),
+      isBinaryMode,
+    )
+  }, [focusedColumnIndex, isBinaryMode, requestInstrumentFocus])
+
+  useEffect(() => {
+    if (!instrumentFocus) return
+
+    const leaveInstrumentFocus = (event: KeyboardEvent) => {
+      if (event.key !== "Escape") return
+      cancelActiveInteractions()
+      setInstrumentFocus(false)
+    }
+    window.addEventListener("keydown", leaveInstrumentFocus)
+    return () => window.removeEventListener("keydown", leaveInstrumentFocus)
+  }, [cancelActiveInteractions, instrumentFocus])
+
+  // Keyboard shortcuts are scoped to the instrument so tabs and menus keep native behavior.
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
-      // Ignore key events when the user is typing in forms/inputs
-      const activeEl = document.activeElement
-      if (activeEl && (activeEl.tagName === "INPUT" || activeEl.tagName === "TEXTAREA")) {
-        return
+      const target = e.target
+      if (!(target instanceof HTMLElement) || !target.closest("[data-abacus-keyboard-surface]")) return
+
+      const focusColumn = (index: number) => {
+        setFocusedColumnIndex(index)
+        requestAnimationFrame(() => {
+          const selector = isBinaryMode
+            ? `[data-bit-index="${index}"] button`
+            : `[data-column-index="${index}"] .soroban-bead`
+          document.querySelector<HTMLButtonElement>(selector)?.focus()
+        })
+      }
+
+      const visibleColumnIndexes = isBinaryMode
+        ? Array.from({ length: 8 }, (_, index) => index)
+        : Array.from(document.querySelectorAll<HTMLElement>("[data-column-index]"))
+          .filter((column) => column.offsetParent !== null)
+          .map((column) => Number(column.dataset.columnIndex))
+          .filter(Number.isInteger)
+
+      const adjacentColumn = (direction: -1 | 1) => {
+        const currentPosition = focusedColumnIndex === null
+          ? -1
+          : visibleColumnIndexes.indexOf(focusedColumnIndex)
+        const fallbackPosition = direction === 1 ? 0 : visibleColumnIndexes.length - 1
+        if (currentPosition === -1) return visibleColumnIndexes[fallbackPosition]
+        return visibleColumnIndexes[
+          (currentPosition + direction + visibleColumnIndexes.length) % visibleColumnIndexes.length
+        ]
       }
 
       if (e.key.toLowerCase() === "r") {
+        if (e.repeat || mode !== "explore" || trainingInteractionLocked) return
         e.preventDefault()
         handleReset()
         return
       }
 
-      const maxIndex = isBinaryMode ? 7 : 3
-
       if (e.key === "ArrowLeft") {
         e.preventDefault()
-        setFocusedColumnIndex((prev) => {
-          if (prev === null) return 0
-          return prev > 0 ? prev - 1 : maxIndex
-        })
+        focusColumn(adjacentColumn(-1))
         return
       }
 
       if (e.key === "ArrowRight") {
         e.preventDefault()
-        setFocusedColumnIndex((prev) => {
-          if (prev === null) return 0
-          return prev < maxIndex ? prev + 1 : 0
-        })
+        focusColumn(adjacentColumn(1))
         return
       }
 
+      if (trainingInteractionLocked) return
+
       if (focusedColumnIndex !== null) {
         if (isBinaryMode) {
-          if (e.key === "ArrowUp" || e.key === "ArrowDown" || e.key === " " || e.key === "Enter") {
+          if (e.key === "ArrowUp" || e.key === "ArrowDown") {
             e.preventDefault()
+            if (e.repeat) return
             handleBitToggle(focusedColumnIndex)
             return
           }
@@ -168,8 +319,6 @@ function SorobanApp() {
             if (binaryBits[focusedColumnIndex]) {
               handleBitToggle(focusedColumnIndex)
             }
-            // Auto-advance
-            setFocusedColumnIndex((prev) => (prev! < 7 ? prev! + 1 : 0))
             return
           }
           if (e.key === "1") {
@@ -177,22 +326,83 @@ function SorobanApp() {
             if (!binaryBits[focusedColumnIndex]) {
               handleBitToggle(focusedColumnIndex)
             }
-            // Auto-advance
-            setFocusedColumnIndex((prev) => (prev! < 7 ? prev! + 1 : 0))
             return
           }
         } else {
+          if (e.key.toLowerCase() === "p") {
+            e.preventDefault()
+            if (e.repeat) return
+            const current = columnStates[focusedColumnIndex]
+            if (!current.heaven && current.earth < 4) {
+              const actionId = createSorobanActionId()
+              handleSorobanActionStateChange(actionId, true)
+              keyboardPinchActionRef.current = {
+                actionId,
+                columnIndex: focusedColumnIndex,
+              }
+              const withHeaven = { ...current, heaven: true }
+              const withPinch = { heaven: true, earth: current.earth + 1 }
+              handleColumnChange(
+                focusedColumnIndex,
+                withHeaven,
+                createSorobanMove(
+                  current,
+                  withHeaven,
+                  "heaven",
+                  focusedColumnIndex,
+                  actionId,
+                ) ?? undefined,
+              )
+              handleColumnChange(
+                focusedColumnIndex,
+                withPinch,
+                createSorobanMove(
+                  withHeaven,
+                  withPinch,
+                  "earth",
+                  focusedColumnIndex,
+                  actionId,
+                ) ?? undefined,
+              )
+            } else {
+              const activePinch = keyboardPinchActionRef.current
+              if (activePinch) handleSorobanActionStateChange(activePinch.actionId, false)
+              keyboardPinchActionRef.current = null
+            }
+            return
+          }
           if (e.key === "ArrowUp") {
             e.preventDefault()
+            if (e.repeat) return
             const current = columnStates[focusedColumnIndex]
-            handleColumnChange(focusedColumnIndex, { ...current, heaven: !current.heaven })
+            const next = { ...current, heaven: !current.heaven }
+            handleColumnChange(
+              focusedColumnIndex,
+              next,
+              createSorobanMove(current, next, "heaven", focusedColumnIndex) ?? undefined,
+            )
             return
           }
           if (e.key === "ArrowDown") {
             e.preventDefault()
             const current = columnStates[focusedColumnIndex]
             if (current.earth < 4) {
-              handleColumnChange(focusedColumnIndex, { ...current, earth: current.earth + 1 })
+              const next = { ...current, earth: current.earth + 1 }
+              const pinchAction = keyboardPinchActionRef.current
+              const actionId = pinchAction?.columnIndex === focusedColumnIndex
+                ? pinchAction.actionId
+                : undefined
+              handleColumnChange(
+                focusedColumnIndex,
+                next,
+                createSorobanMove(
+                  current,
+                  next,
+                  "earth",
+                  focusedColumnIndex,
+                  actionId,
+                ) ?? undefined,
+              )
             }
             return
           }
@@ -200,228 +410,281 @@ function SorobanApp() {
             e.preventDefault()
             const current = columnStates[focusedColumnIndex]
             if (current.earth > 0) {
-              handleColumnChange(focusedColumnIndex, { ...current, earth: current.earth - 1 })
+              const next = { ...current, earth: current.earth - 1 }
+              handleColumnChange(
+                focusedColumnIndex,
+                next,
+                createSorobanMove(current, next, "earth", focusedColumnIndex) ?? undefined,
+              )
             }
             return
           }
           if (e.key >= "0" && e.key <= "9") {
+            if (mode !== "explore") return
             e.preventDefault()
             const val = parseInt(e.key, 10)
-            handleColumnChange(focusedColumnIndex, {
+            const current = columnStates[focusedColumnIndex]
+            const next = {
               heaven: val >= 5,
-              earth: val >= 5 ? val - 5 : val
-            })
-            // Auto-advance
-            setFocusedColumnIndex((prev) => (prev! < 3 ? prev! + 1 : 0))
+              earth: val >= 5 ? val - 5 : val,
+            }
+            if (current.heaven !== next.heaven || current.earth !== next.earth) {
+              handleColumnChange(focusedColumnIndex, next)
+            }
             return
           }
         }
       }
     }
 
+    const handleKeyUp = (event: KeyboardEvent) => {
+      if (event.key.toLowerCase() !== "p") return
+      const activePinch = keyboardPinchActionRef.current
+      keyboardPinchActionRef.current = null
+      if (activePinch) handleSorobanActionStateChange(activePinch.actionId, false)
+    }
+    const clearKeyboardPinch = () => {
+      const activePinch = keyboardPinchActionRef.current
+      keyboardPinchActionRef.current = null
+      if (activePinch) handleSorobanActionStateChange(activePinch.actionId, false)
+    }
+
     window.addEventListener("keydown", handleKeyDown)
-    return () => window.removeEventListener("keydown", handleKeyDown)
-  }, [focusedColumnIndex, isBinaryMode, columnStates, binaryBits, handleColumnChange, handleBitToggle, handleReset])
+    window.addEventListener("keyup", handleKeyUp)
+    window.addEventListener("blur", clearKeyboardPinch)
+    return () => {
+      window.removeEventListener("keydown", handleKeyDown)
+      window.removeEventListener("keyup", handleKeyUp)
+      window.removeEventListener("blur", clearKeyboardPinch)
+    }
+  }, [
+    focusedColumnIndex,
+    isBinaryMode,
+    columnStates,
+    binaryBits,
+    handleColumnChange,
+    handleBitToggle,
+    handleReset,
+    handleSorobanActionStateChange,
+    mode,
+    trainingInteractionLocked,
+  ])
 
   return (
-    <main className="min-h-screen bg-background py-8 px-4">
-      <div className="max-w-4xl mx-auto space-y-8">
-        {/* Header */}
-        <header className="text-center space-y-4 relative">
-          <div className="absolute right-0 top-0">
-            <ThemeSwitcher />
+    <main className="app-shell" data-instrument-focus={instrumentFocus}>
+      <div className="app-shell-inner">
+        <header className="app-header">
+          <div className="app-brand">
+            <span className="app-brand-mark" aria-hidden="true">算</span>
+            <div>
+              <p className="app-eyebrow">Interactive Japanese abacus</p>
+              <h1>Soroban Studio</h1>
+            </div>
           </div>
-          <h1 className="text-3xl md:text-4xl font-bold text-foreground">
-            {isBinaryMode ? "Binary Learning System" : "Soroban Learning System"}
-          </h1>
-          <p className="text-muted-foreground max-w-xl mx-auto">
-            {isBinaryMode 
-              ? "Learn binary numbers! Toggle bits on and off to represent numbers in base-2."
-              : "Learn to use the traditional Japanese abacus. Move beads toward the bar to count!"
-            }
-          </p>
-          
-          {/* Binary Mode Toggle */}
-          <div className="flex items-center justify-center gap-3 pt-2">
-            <Label htmlFor="binary-mode" className="text-sm font-medium text-muted-foreground">
-              Soroban
-            </Label>
-            <Switch
-              id="binary-mode"
-              checked={isBinaryMode}
-              onCheckedChange={(checked) => {
-                setIsBinaryMode(checked)
-                setFocusedColumnIndex(checked ? 7 : 3)
-                handleReset()
-              }}
-            />
-            <Label htmlFor="binary-mode" className="text-sm font-medium flex items-center gap-1.5 text-muted-foreground">
-              <Binary className="w-4 h-4" />
-              Binary
-            </Label>
+
+          <div className="app-header-actions">
+            <div className="instrument-switcher" role="group" aria-label="Choose an instrument">
+              <button
+                type="button"
+                aria-pressed={!isBinaryMode}
+                onClick={() => handleInstrumentChange(false)}
+              >
+                Soroban
+              </button>
+              <button
+                type="button"
+                aria-pressed={isBinaryMode}
+                onClick={() => handleInstrumentChange(true)}
+              >
+                <Binary aria-hidden="true" />
+                Binary
+              </button>
+            </div>
+            <ThemeSwitcher />
           </div>
         </header>
 
-        {/* Mode Tabs */}
-        <Tabs value={mode} onValueChange={(v) => setMode(v as "explore" | "training" | "stats" | "tutorial")} className="w-full">
-          <TabsList className="grid w-full max-w-lg mx-auto grid-cols-4">
-            <TabsTrigger value="explore" className="gap-2">
-              <BookOpen className="w-4 h-4" />
-              Explore
+        <Tabs
+          value={mode}
+          onValueChange={(value) => {
+            cancelActiveInteractions()
+            setInstrumentFocus(false)
+            setMode(value as "explore" | "training" | "stats" | "tutorial")
+          }}
+          className="mode-layout"
+        >
+          <TabsList className="mode-tabs" aria-label="Learning mode">
+            <TabsTrigger value="explore">
+              <BookOpen aria-hidden="true" />
+              <span>Explore</span>
             </TabsTrigger>
-            <TabsTrigger value="tutorial" className="gap-2">
-              <GraduationCap className="w-4 h-4" />
-              Tutorial
+            <TabsTrigger value="tutorial">
+              <GraduationCap aria-hidden="true" />
+              <span>Tutorial</span>
             </TabsTrigger>
-            <TabsTrigger value="training" className="gap-2">
-              <Zap className="w-4 h-4" />
-              Training
+            <TabsTrigger value="training">
+              <Zap aria-hidden="true" />
+              <span>Training</span>
             </TabsTrigger>
-            <TabsTrigger value="stats" className="gap-2">
-              <BarChart2 className="w-4 h-4" />
-              Stats
+            <TabsTrigger value="stats">
+              <BarChart2 aria-hidden="true" />
+              <span>Progress</span>
             </TabsTrigger>
           </TabsList>
 
-          <TabsContent value="explore" className="mt-6">
-            <div className="grid md:grid-cols-[1fr_auto] gap-6 items-start">
-              <div className="space-y-6">
-                {/* Current Number Display */}
-                {isBinaryMode ? (
-                  <BinaryNumberDisplay bits={binaryBits} className="py-4" />
-                ) : (
-                  <NumberDisplay number={currentNumber} showExpanded className="py-4" />
-                )}
-
-                {/* Abacus */}
-                {isBinaryMode ? (
-                  <BinaryAbacus
-                    bits={binaryBits}
-                    onBitToggle={handleBitToggle}
-                    focusedBitIndex={focusedColumnIndex}
-                  />
-                ) : (
-                  <Abacus
-                    columnStates={columnStates}
-                    onColumnChange={handleColumnChange}
-                    focusedColumnIndex={focusedColumnIndex}
-                  />
-                )}
-
-                {/* Reset Button */}
-                <div className="flex justify-center">
-                  <Button variant="outline" onClick={handleReset} className="gap-2">
-                    <RotateCcw className="w-4 h-4" />
-                    Reset {isBinaryMode ? "Bits" : "Soroban"}
-                  </Button>
-                </div>
+          <TabsContent value="explore" className="mode-panel">
+            <div className="workspace-toolbar">
+              <div>
+                <p className="workspace-kicker">Free practice</p>
+                <h2>{isBinaryMode ? "Build a binary value" : "Feel the place value"}</h2>
               </div>
-
-              {/* Info Panel - Desktop */}
-              {!isBinaryMode && (
-                <div className="hidden md:block">
-                  <InfoPanel />
-                </div>
-              )}
+              <div className="workspace-actions" aria-label="Instrument settings">
+                {!isBinaryMode && !instrumentFocus && (
+                  <Button
+                    variant="outline"
+                    size="icon-lg"
+                    className="touch-control"
+                    aria-label={showGuides ? "Hide learning guides" : "Show learning guides"}
+                    aria-pressed={showGuides}
+                    title={showGuides ? "Hide learning guides" : "Show learning guides"}
+                    onClick={toggleGuides}
+                  >
+                    {showGuides ? <Eye /> : <EyeOff />}
+                  </Button>
+                )}
+                <Button
+                  variant="outline"
+                  size="icon-lg"
+                  className="touch-control"
+                  aria-label={instrumentFocus ? "Exit instrument focus" : "Enter instrument focus"}
+                  aria-pressed={instrumentFocus}
+                  title={instrumentFocus ? "Exit instrument focus (Esc)" : "Fill the tablet with the instrument"}
+                  onClick={toggleInstrumentFocus}
+                >
+                  {instrumentFocus ? <Minimize2 /> : <Maximize2 />}
+                </Button>
+                <Button
+                  variant="outline"
+                  size="icon-lg"
+                  className="touch-control"
+                  aria-label={soundEnabled ? "Turn sound off" : "Turn sound on"}
+                  aria-pressed={soundEnabled}
+                  title={soundEnabled ? "Sound on" : "Sound off"}
+                  onClick={() => setSoundEnabled(!soundEnabled)}
+                >
+                  {soundEnabled ? <Volume2 /> : <VolumeX />}
+                </Button>
+                <Button
+                  variant="outline"
+                  size="icon-lg"
+                  className="touch-control"
+                  aria-label={!hapticsSupported
+                    ? "Vibration is unavailable in this browser"
+                    : hapticsEnabled ? "Turn vibration off" : "Turn vibration on"}
+                  aria-pressed={hapticsEnabled}
+                  title={!hapticsSupported
+                    ? "Vibration unavailable"
+                    : hapticsEnabled ? "Vibration on" : "Vibration off"}
+                  disabled={!hapticsSupported}
+                  onClick={() => setHapticsEnabled(!hapticsEnabled)}
+                >
+                  <Vibrate className={hapticsEnabled && hapticsSupported ? "" : "opacity-40"} />
+                </Button>
+                <Button
+                  variant="outline"
+                  className="touch-control reset-control"
+                  onClick={handleReset}
+                >
+                  <RotateCcw />
+                  <span>Clear</span>
+                </Button>
+              </div>
             </div>
 
-            {/* Info Panel - Mobile */}
-            {!isBinaryMode && (
-              <div className="md:hidden mt-6">
-                <InfoPanel />
-              </div>
-            )}
+            <AbacusWorkspace
+              binaryBits={binaryBits}
+              columnStates={columnStates}
+              currentNumber={isBinaryMode ? currentBinaryNumber : currentNumber}
+              focusedColumnIndex={focusedColumnIndex}
+              interactionEpoch={interactionEpoch}
+              isBinaryMode={isBinaryMode}
+              onBitToggle={handleBitToggle}
+              onActionStateChange={handleSorobanActionStateChange}
+              onColumnChange={handleColumnChange}
+              onFocusedColumnChange={setFocusedColumnIndex}
+              showGuides={showGuides && !instrumentFocus}
+            />
+
+            {!isBinaryMode && <InfoPanel />}
           </TabsContent>
 
-          <TabsContent value="training" className="mt-6">
-            <div className="space-y-6">
-              {/* Training Mode Controls */}
+          <TabsContent value="training" className="mode-panel">
+            <div className="guided-mode">
               <TrainingMode
+                key={isBinaryMode ? "binary-training" : "soroban-training"}
+                activeSorobanActionIds={activeSorobanActionIds}
                 currentNumber={isBinaryMode ? currentBinaryNumber : currentNumber}
                 isBinaryMode={isBinaryMode}
                 maxNumber={isBinaryMode ? 255 : 9999}
+                sorobanMoves={sorobanMoves}
                 onNewChallenge={handleNewChallenge}
+                onInteractionLockChange={handleTrainingInteractionLockChange}
+                onRequestInstrumentFocus={restoreTrainingInstrumentFocus}
                 onReset={handleReset}
                 onSessionEnd={handleSessionEnd}
               />
-
-              {/* Current Number Display */}
-              {isBinaryMode ? (
-                <BinaryNumberDisplay bits={binaryBits} className="py-4" />
-              ) : (
-                <NumberDisplay
-                  number={currentNumber}
-                  showExpanded
-                  className="py-4"
-                />
-              )}
-
-              {/* Abacus */}
-              {isBinaryMode ? (
-                <BinaryAbacus
-                  bits={binaryBits}
-                  onBitToggle={handleBitToggle}
-                  focusedBitIndex={focusedColumnIndex}
-                />
-              ) : (
-                <Abacus
-                  columnStates={columnStates}
-                  onColumnChange={handleColumnChange}
-                  focusedColumnIndex={focusedColumnIndex}
-                />
-              )}
+              <AbacusWorkspace
+                binaryBits={binaryBits}
+                columnStates={columnStates}
+                currentNumber={isBinaryMode ? currentBinaryNumber : currentNumber}
+                focusedColumnIndex={focusedColumnIndex}
+                interactionEpoch={interactionEpoch}
+                isBinaryMode={isBinaryMode}
+                onBitToggle={handleBitToggle}
+                onActionStateChange={handleSorobanActionStateChange}
+                onColumnChange={handleColumnChange}
+                onFocusedColumnChange={setFocusedColumnIndex}
+                showGuides={showGuides}
+                interactionDisabled={trainingInteractionLocked}
+              />
             </div>
           </TabsContent>
 
-          <TabsContent value="tutorial" className="mt-6">
-            <div className="space-y-6">
+          <TabsContent value="tutorial" className="mode-panel">
+            <div className="guided-mode">
               <TutorialMode
+                activeSorobanActionIds={activeSorobanActionIds}
                 currentNumber={isBinaryMode ? currentBinaryNumber : currentNumber}
                 isBinaryMode={isBinaryMode}
                 columnStates={columnStates}
                 binaryBits={binaryBits}
-                onSetColumnStates={setColumnStates}
-                onSetBinaryBits={setBinaryBits}
+                sorobanMoves={sorobanMoves}
+                onSetColumnStates={replaceColumnStates}
+                onSetBinaryBits={replaceBinaryBits}
                 onSetBinaryMode={setIsBinaryMode}
-                onSetFocusedIndex={setFocusedColumnIndex}
+                onRequestFocus={requestInstrumentFocus}
               />
-
-              {/* Current Number Display */}
-              {isBinaryMode ? (
-                <BinaryNumberDisplay bits={binaryBits} className="py-4" />
-              ) : (
-                <NumberDisplay
-                  number={currentNumber}
-                  showExpanded
-                  className="py-4"
-                />
-              )}
-
-              {/* Abacus */}
-              {isBinaryMode ? (
-                <BinaryAbacus
-                  bits={binaryBits}
-                  onBitToggle={handleBitToggle}
-                  focusedBitIndex={focusedColumnIndex}
-                />
-              ) : (
-                <Abacus
-                  columnStates={columnStates}
-                  onColumnChange={handleColumnChange}
-                  focusedColumnIndex={focusedColumnIndex}
-                />
-              )}
+              <AbacusWorkspace
+                binaryBits={binaryBits}
+                columnStates={columnStates}
+                currentNumber={isBinaryMode ? currentBinaryNumber : currentNumber}
+                focusedColumnIndex={focusedColumnIndex}
+                interactionEpoch={interactionEpoch}
+                isBinaryMode={isBinaryMode}
+                onBitToggle={handleBitToggle}
+                onActionStateChange={handleSorobanActionStateChange}
+                onColumnChange={handleColumnChange}
+                onFocusedColumnChange={setFocusedColumnIndex}
+                showGuides
+              />
             </div>
           </TabsContent>
 
-          <TabsContent value="stats" className="mt-6">
+          <TabsContent value="stats" className="mode-panel">
             <StatsDashboard />
           </TabsContent>
         </Tabs>
       </div>
-
-      {/* Landscape prompt for mobile */}
-      <LandscapePrompt />
     </main>
   )
 }
@@ -429,7 +692,9 @@ function SorobanApp() {
 export default function AbacusLearningSystem() {
   return (
     <SorobanThemeProvider>
-      <SorobanApp />
+      <SensorySettingsProvider>
+        <SorobanApp />
+      </SensorySettingsProvider>
     </SorobanThemeProvider>
   )
 }

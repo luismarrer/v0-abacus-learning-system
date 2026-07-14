@@ -17,9 +17,13 @@ export function SorobanThemeProvider({ children }: { children: ReactNode }) {
 
   useEffect(() => {
     setMounted(true)
-    const stored = localStorage.getItem("soroban-theme") as SorobanTheme | null
-    if (stored && ["classic-wood", "minimal-light", "dark-focus"].includes(stored)) {
-      setTheme(stored)
+    try {
+      const stored = window.localStorage.getItem("soroban-theme") as SorobanTheme | null
+      if (stored && ["classic-wood", "minimal-light", "dark-focus"].includes(stored)) {
+        setTheme(stored)
+      }
+    } catch {
+      // Keep the classic theme when browser storage is unavailable.
     }
   }, [])
 
@@ -29,13 +33,18 @@ export function SorobanThemeProvider({ children }: { children: ReactNode }) {
     const root = document.documentElement
     
     // Remove all theme classes
-    root.classList.remove("theme-classic-wood", "theme-minimal-light", "theme-dark-focus")
+    root.classList.remove("theme-classic-wood", "theme-minimal-light", "theme-dark-focus", "dark")
     
     // Add current theme class
     root.classList.add(`theme-${theme}`)
+    if (theme === "dark-focus") root.classList.add("dark")
     
     // Store preference
-    localStorage.setItem("soroban-theme", theme)
+    try {
+      window.localStorage.setItem("soroban-theme", theme)
+    } catch {
+      // Theme selection remains active for the current session.
+    }
   }, [theme, mounted])
 
   return (

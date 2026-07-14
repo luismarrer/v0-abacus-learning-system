@@ -10,34 +10,34 @@ interface NumberDisplayProps {
 }
 
 export function NumberDisplay({ number, showExpanded = true, isCorrect = null, className }: NumberDisplayProps) {
-  const thousands = Math.floor(number / 1000)
-  const hundreds = Math.floor((number % 1000) / 100)
-  const tens = Math.floor((number % 100) / 10)
-  const ones = number % 10
-
-  const expandedParts = []
-  if (thousands > 0) expandedParts.push(`${thousands * 1000}`)
-  if (hundreds > 0) expandedParts.push(`${hundreds * 100}`)
-  if (tens > 0) expandedParts.push(`${tens * 10}`)
-  if (ones > 0) expandedParts.push(`${ones}`)
+  const expandedParts = String(number).split("").flatMap((digit, index, digits) => {
+    const value = Number(digit) * (10 ** (digits.length - 1 - index))
+    return value === 0 ? [] : [value.toLocaleString()]
+  })
 
   const expandedForm = expandedParts.length > 0 ? expandedParts.join(" + ") : "0"
 
   return (
-    <div className={cn("text-center", className)}>
+    <div
+      className={cn("number-readout", className)}
+      role="status"
+      aria-live="polite"
+      aria-atomic="true"
+    >
+      <div className="number-readout-label">Current value</div>
       <div
         className={cn(
-          "text-5xl md:text-7xl font-bold font-mono tracking-tight transition-colors duration-300",
+          "number-readout-value",
           isCorrect === null && "text-foreground",
-          isCorrect === true && "text-bead-correct",
-          isCorrect === false && "text-bead-incorrect"
+          isCorrect === true && "text-soroban-correct",
+          isCorrect === false && "text-soroban-incorrect"
         )}
       >
         {number.toLocaleString()}
       </div>
       {showExpanded && number > 0 && (
-        <div className="mt-2 text-lg md:text-xl text-muted-foreground font-mono">
-          {number} = {expandedForm}
+        <div className="number-readout-expanded">
+          {expandedForm}
         </div>
       )}
     </div>

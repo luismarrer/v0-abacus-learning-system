@@ -8,78 +8,42 @@ interface BinaryNumberDisplayProps {
   isCorrect?: boolean | null
 }
 
-export function BinaryNumberDisplay({ bits, className, isCorrect = null }: BinaryNumberDisplayProps) {
-  // Convert bits array to binary string
-  const binaryString = bits.map(b => b ? "1" : "0").join("")
-  
-  // Calculate decimal value
-  const decimalValue = bits.reduce((acc, bit, index) => {
-    const power = bits.length - 1 - index
-    return acc + (bit ? Math.pow(2, power) : 0)
-  }, 0)
-
-  // Format binary with spacing for readability (groups of 4)
-  const formattedBinary = binaryString.slice(0, 4) + " " + binaryString.slice(4)
+export function BinaryNumberDisplay({
+  bits,
+  className,
+  isCorrect = null,
+}: BinaryNumberDisplayProps) {
+  const binaryString = bits.map((bit) => bit ? "1" : "0").join("")
+  const formattedBinary = `${binaryString.slice(0, 4)} ${binaryString.slice(4)}`
+  const decimalValue = bits.reduce((total, bit, index) => (
+    total + (bit ? 2 ** (bits.length - 1 - index) : 0)
+  ), 0)
+  const activePowers = bits.flatMap((bit, index) => (
+    bit ? [`2^${bits.length - 1 - index}`] : []
+  ))
 
   return (
-    <div className={cn("text-center space-y-4", className)}>
-      {/* Binary representation */}
-      <div>
-        <div className="text-sm text-muted-foreground uppercase tracking-wider mb-1">Binary</div>
-        <div
-          className={cn(
-            "text-4xl md:text-5xl font-bold font-mono tracking-widest transition-colors duration-300",
-            isCorrect === null && "text-foreground",
-            isCorrect === true && "text-bead-correct",
-            isCorrect === false && "text-bead-incorrect"
-          )}
-        >
-          {formattedBinary}
-        </div>
+    <div
+      className={cn("number-readout binary-number-readout", className)}
+      role="status"
+      aria-live="polite"
+      aria-atomic="true"
+    >
+      <div className="number-readout-label">Decimal value</div>
+      <div
+        className={cn(
+          "number-readout-value",
+          isCorrect === null && "text-foreground",
+          isCorrect === true && "text-soroban-correct",
+          isCorrect === false && "text-soroban-incorrect",
+        )}
+      >
+        {decimalValue}
       </div>
-
-      {/* Equals sign */}
-      <div className="text-2xl text-muted-foreground">=</div>
-
-      {/* Decimal representation */}
-      <div>
-        <div className="text-sm text-muted-foreground uppercase tracking-wider mb-1">Decimal</div>
-        <div
-          className={cn(
-            "text-5xl md:text-6xl font-bold font-mono transition-colors duration-300",
-            isCorrect === null && "text-foreground",
-            isCorrect === true && "text-bead-correct",
-            isCorrect === false && "text-bead-incorrect"
-          )}
-        >
-          {decimalValue}
-        </div>
+      <div className="number-readout-expanded binary-number-detail">
+        <strong>{formattedBinary}</strong>
+        <span>{activePowers.length > 0 ? activePowers.join(" + ") : "all bits clear"}</span>
       </div>
-
-      {/* Breakdown explanation */}
-      {decimalValue > 0 && (
-        <div className="text-sm text-muted-foreground font-mono pt-2">
-          {bits
-            .map((bit, index) => {
-              if (!bit) return null
-              const power = bits.length - 1 - index
-              const value = Math.pow(2, power)
-              return `2^${power}`
-            })
-            .filter(Boolean)
-            .join(" + ")}{" "}
-          ={" "}
-          {bits
-            .map((bit, index) => {
-              if (!bit) return null
-              const power = bits.length - 1 - index
-              return Math.pow(2, power)
-            })
-            .filter(Boolean)
-            .join(" + ")}{" "}
-          = {decimalValue}
-        </div>
-      )}
     </div>
   )
 }
